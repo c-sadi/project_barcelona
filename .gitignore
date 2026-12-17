@@ -221,3 +221,19 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- Oncue ---
+.DS_Store
+output/
+outputs/
+out/
+# Exports d'origine de l'équipe LalieWd : ils contiennent les adresses de LEURS webhooks n8n.
+# Gardés en local comme référence, jamais versionnés.
+n8n/origine/
+# Next.js
+node_modules/
+.next/
+web/.env*.local
+.vercel/
+!web/lib/
+!web/src/lib/

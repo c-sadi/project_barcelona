@@ -1,0 +1,275 @@
+name: Sous-titres
+
+on:
+  workflow_dispatch:
+    inputs:
+      video_path:
+        description: "Chemin d'une video deja dans le depot (test manuel)"
+        required: false
+        default: ""
+      video_url:
+        description: "Lien de telechargement direct de la video"
+        required: false
+        default: ""
+      drive_file_id:
+        description: "Identifiant d'un fichier Google Drive (telechargement direct, videos lourdes)"
+        required: false
+        default: ""
+      job_id:
+        description: "Identifiant du job (table jobs de Supabase). Si rempli : mode jobs (envoi dans Supabase Storage + rappel de n8n)"
+        required: false
+        default: ""
+      revision:
+        description: "Numero de la version (0 = premiere, 1+ = apres commentaires)"
+        required: false
+        default: "0"
+      comments:
+        description: "Commentaires de la validation precedente (informatif)"
+        required: false
+        default: ""
+      client:
+        description: "Code ou nom du client"
+        required: false
+        default: ""
+      style:
+        description: "Style choisi dans le formulaire (vide ou Automatique = detection d'apres le nom)"
+        required: false
+        default: ""
+      video_name:
+        description: "Nom d'origine du fichier video (sert a choisir le style du client)"
+        required: false
+        default: ""
+      callback_url:
+        description: "Adresse a rappeler quand c'est fini (n8n)"
+        required: false
+        default: ""
+      resumeUrl:
+        description: "Ajoute automatiquement par le noeud GitHub de n8n"
+        required: false
+        default: ""
+      resumeFormUrl:
+        description: "Ajoute automatiquement par le noeud GitHub de n8n"
+        required: false
+        default: ""
+      phase:
+        description: "Mode n8n en deux phases : transcription ou render. Vide = fonctionnement historique"
+        required: false
+        default: ""
+      title:
+        description: "Titre de la video (n8n). Remplace video_name s'il est vide"
+        required: false
+        default: ""
+      client_code:
+        description: "Code du client (n8n). Remplace client s'il est vide"
+        required: false
+        default: ""
+      attempt:
+        description: "Numero de la tentative de rendu (n8n, 1 a 3)"
+        required: false
+        default: ""
+      subs:
+        description: "Sous-titres valides par n8n au format JSON (phase render)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write   # connexion a Google sans cle (Workload Identity Federation)
+
+jobs:
+  subtitles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CALLBACK_URL: ${{ inputs.callback_url || inputs.resumeUrl || secrets.CAPT_CALLBACK_URL }}
+      JOB_ID: ${{ inputs.job_id }}
+      REVISION: ${{ inputs.revision }}
+      PHASE: ${{ inputs.phase }}
+      ATTEMPT: ${{ inputs.attempt }}
+      TITLE: ${{ inputs.title }}
+      CLIENT_CODE: ${{ inputs.client_code }}
+      DRIVE_ID: ${{ inputs.drive_file_id }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer Pillow (mesure exacte des sous-titres)
+        run: python3 -m pip install --quiet pillow || python3 -m pip install --quiet --break-system-packages pillow
+
+      - name: Installer FFmpeg
+        timeout-minutes: 8
+        run: |
+          # apt bloquait des minutes sur un miroir Ubuntu lent : on telecharge un FFmpeg statique depuis GitHub
+          # (3 essais de 120 s max), et apt ne sert plus que de secours.
+          ok=0
+          for i in 1 2 3; do
+            rm -rf /tmp/ff /tmp/ff.tar.xz
+            if timeout 120 bash -c 'curl -fsSL --connect-timeout 15 -o /tmp/ff.tar.xz https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz && mkdir -p /tmp/ff && tar -xf /tmp/ff.tar.xz -C /tmp/ff --strip-components=1'; then
+              sudo install -m 755 /tmp/ff/bin/ffmpeg /usr/local/bin/ffmpeg
+              sudo install -m 755 /tmp/ff/bin/ffprobe /usr/local/bin/ffprobe
+              ok=1
+              break
+            fi
+            echo "Telechargement de FFmpeg : essai $i echoue"
+            sleep 3
+          done
+          if [ "$ok" != 1 ]; then
+            echo "Secours : installation par apt"
+            timeout 180 bash -c 'sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -y && sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y ffmpeg fonts-dejavu-core'
+          fi
+          ffmpeg -hide_banner -filters | grep -q " ass " && ffmpeg -hide_banner -encoders | grep -q libx264
+
+      - name: Se connecter a Google (sans cle)
+        id: google
+        # Désactivé tant que NOTRE fédération d'identité Google n'est pas configurée :
+        # renseigner les variables du dépôt GCP_WIF_PROVIDER et GCP_DRIVE_SERVICE_ACCOUNT pour l'activer.
+        # Sans elles, Oncue envoie toujours video_url (Supabase Storage) et cette étape est sautée.
+        if: ${{ inputs.drive_file_id != '' && vars.GCP_WIF_PROVIDER != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DRIVE_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/drive.readonly
+
+      - name: Recuperer la video
+        env:
+          VIDEO_PATH: ${{ inputs.video_path }}
+          VIDEO_URL: ${{ inputs.video_url }}
+          DRIVE_FILE_ID: ${{ inputs.drive_file_id }}
+          GOOGLE_TOKEN: ${{ steps.google.outputs.access_token }}
+        run: |
+          if [ -n "$DRIVE_FILE_ID" ]; then
+            CODE=$(curl -sSL --retry 3 -w "%{http_code}" -H "Authorization: Bearer $GOOGLE_TOKEN" \
+              "https://www.googleapis.com/drive/v3/files/${DRIVE_FILE_ID}?alt=media&supportsAllDrives=true" -o video.mp4)
+            if [ "$CODE" != "200" ]; then echo "Telechargement Drive refuse (HTTP $CODE) :"; head -c 600 video.mp4; echo; exit 1; fi
+          elif [ -n "$VIDEO_PATH" ]; then
+            cp "$VIDEO_PATH" video.mp4
+          elif [ -n "$VIDEO_URL" ]; then
+            curl -fsSL "$VIDEO_URL" -o video.mp4
+          else
+            echo "Aucune video fournie (drive_file_id, video_path ou video_url)"; exit 1
+          fi
+          ls -la video.mp4
+
+      - name: Sous-titrer (transcription, correction, style, incrustation)
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          VIDEO_NAME: ${{ inputs.video_name || inputs.title || inputs.video_path }}
+          CLIENT: ${{ inputs.client || inputs.client_code }}
+          STYLE: ${{ inputs.style }}      # en mode n8n : ajustements de style en JSON
+          SUBS: ${{ inputs.subs }}
+        run: python3 scripts/process.py video.mp4 "$VIDEO_NAME" "$CLIENT" out "$STYLE"
+
+      - name: Garder les fichiers
+        uses: actions/upload-artifact@v4
+        with:
+          name: sous-titres
+          path: |
+            out/subtitled.mp4
+            out/subtitles.srt
+            out/subtitles.ass
+            out/report.json
+            out/mots.json
+            out/subs_used.json
+            out/capture_*.jpg
+          if-no-files-found: ignore
+
+      - name: Envoyer le resultat dans Supabase Storage (mode jobs)
+        id: stockage
+        if: ${{ inputs.job_id != '' && inputs.phase != 'transcription' }}
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: |
+          set -euo pipefail
+          AUTH=()
+          case "$SUPABASE_KEY" in eyJ*) AUTH=(-H "Authorization: Bearer $SUPABASE_KEY");; esac
+          SUFFIXE=""; [ -n "$ATTEMPT" ] && SUFFIXE="-a${ATTEMPT}"   # mode n8n : une version par tentative de rendu
+          envoyer() {   # $1 = fichier local, $2 = nom dans le bucket, $3 = type MIME ; ecrit l'URL signee (7 jours)
+            P="jobs/${JOB_ID}/v${REVISION}${SUFFIXE}/$2"
+            curl -fsS -X POST "$SUPABASE_URL/storage/v1/object/sorties/$P" -H "apikey: $SUPABASE_KEY" "${AUTH[@]}" \
+              -H "Content-Type: $3" -H "x-upsert: true" --data-binary @"$1" > /dev/null
+            CHEMIN=$(curl -fsS -X POST "$SUPABASE_URL/storage/v1/object/sign/sorties/$P" -H "apikey: $SUPABASE_KEY" "${AUTH[@]}" \
+              -H "Content-Type: application/json" -d '{"expiresIn":604800}' | jq -r '.signedURL')
+            echo "$SUPABASE_URL/storage/v1$CHEMIN"
+          }
+          echo "mp4=$(envoyer out/subtitled.mp4 sous-titree.mp4 video/mp4)" >> "$GITHUB_OUTPUT"
+          echo "srt=$(envoyer out/subtitles.srt sous-titres.srt application/x-subrip)" >> "$GITHUB_OUTPUT"
+
+      - name: Prevenir n8n (phase transcription)
+        if: ${{ inputs.phase == 'transcription' && inputs.job_id != '' && env.CALLBACK_URL != '' }}
+        run: |
+          jq -n --arg job_id "$JOB_ID" --arg revision "$REVISION" --arg attempt "$ATTEMPT" --arg run_url "$RUN_URL" \
+            --rawfile mots out/mots.json \
+            '{status:"success", phase:"transcription", job_id:$job_id, revision:$revision, attempt:$attempt, run_url:$run_url, mots:$mots}' \
+            | curl -fsS -X POST -H "Content-Type: application/json" --data @- "$CALLBACK_URL"
+
+      - name: Prevenir n8n (phase render)
+        if: ${{ inputs.phase == 'render' && inputs.job_id != '' && env.CALLBACK_URL != '' }}
+        env:
+          MP4_URL: ${{ steps.stockage.outputs.mp4 }}
+          SRT_URL: ${{ steps.stockage.outputs.srt }}
+        run: |
+          # multipart : les champs texte arrivent dans body.*, les fichiers (capture_1..6, rapport) en binaire dans n8n.
+          # La video et le .srt sont trop lourds pour le webhook : n8n les telecharge via video_url / srt_url.
+          args=(-fsS -X POST "$CALLBACK_URL"
+            --form-string "status=success" --form-string "phase=render"
+            --form-string "job_id=$JOB_ID" --form-string "revision=$REVISION" --form-string "attempt=$ATTEMPT"
+            --form-string "drive_file_id=$DRIVE_ID" --form-string "title=$TITLE" --form-string "client_code=$CLIENT_CODE"
+            --form-string "run_url=$RUN_URL" --form-string "video_url=$MP4_URL" --form-string "srt_url=$SRT_URL"
+            -F "subs=<out/subs_used.json" -F "style=<out/style_input.json" -F "errors=<out/errors.txt"
+            -F "rapport=@out/report.json;type=application/json")
+          for f in out/capture_*.jpg; do
+            [ -f "$f" ] && args+=(-F "$(basename "${f%.jpg}")=@${f};type=image/jpeg")
+          done
+          curl "${args[@]}"
+
+      - name: Prevenir n8n en cas d'echec (phases n8n)
+        if: ${{ failure() && inputs.phase != '' && inputs.job_id != '' && env.CALLBACK_URL != '' }}
+        run: |
+          RAISON=$( [ -f out/report.json ] && jq -r '.raison // "erreur pendant le traitement"' out/report.json || echo "erreur pendant le traitement" )
+          args=(-fsS -X POST "$CALLBACK_URL"
+            --form-string "status=error" --form-string "phase=$PHASE"
+            --form-string "job_id=$JOB_ID" --form-string "revision=$REVISION" --form-string "attempt=$ATTEMPT"
+            --form-string "run_url=$RUN_URL" --form-string "errors=$RAISON")
+          [ -f out/report.json ] && args+=(-F "rapport=@out/report.json;type=application/json")
+          curl "${args[@]}"
+
+      - name: Prevenir n8n (mode jobs)
+        if: ${{ inputs.job_id != '' && inputs.phase == '' && env.CALLBACK_URL != '' }}
+        env:
+          MP4_URL: ${{ steps.stockage.outputs.mp4 }}
+          SRT_URL: ${{ steps.stockage.outputs.srt }}
+        run: |
+          jq -n --arg job_id "$JOB_ID" --arg revision "$REVISION" --arg run_url "$RUN_URL" --arg mp4 "$MP4_URL" --arg srt "$SRT_URL" \
+            --slurpfile rapport out/report.json \
+            '{status:"ok", job_id:$job_id, revision:$revision, run_url:$run_url, rapport:$rapport[0], files:{mp4:$mp4, srt:$srt}}' \
+            | curl -fsS -X POST -H "Content-Type: application/json" --data @- "$CALLBACK_URL"
+
+      - name: Prevenir n8n en cas d'echec (mode jobs)
+        if: ${{ failure() && inputs.job_id != '' && inputs.phase == '' && env.CALLBACK_URL != '' }}
+        run: |
+          RAISON=$( [ -f out/report.json ] && jq -r '.raison // "erreur pendant le traitement"' out/report.json || echo "erreur pendant le traitement" )
+          jq -n --arg job_id "$JOB_ID" --arg revision "$REVISION" --arg run_url "$RUN_URL" --arg raison "$RAISON" \
+            '{status:"crashed", job_id:$job_id, revision:$revision, run_url:$run_url, error:$raison}' \
+            | curl -fsS -X POST -H "Content-Type: application/json" --data @- "$CALLBACK_URL"
+
+      - name: Prevenir n8n (ancien mode)
+        if: ${{ inputs.job_id == '' && env.CALLBACK_URL != '' }}
+        env:
+          CLIENT: ${{ inputs.client }}
+        run: |
+          jq -n --arg client "$CLIENT" --arg run_url "$RUN_URL" --rawfile srt out/subtitles.srt --slurpfile report out/report.json \
+            '{status:"ok", client:$client, run_url:$run_url, srt:$srt, report:$report[0]}' \
+            | curl -fsS -X POST -H "Content-Type: application/json" --data @- "$CALLBACK_URL"
+
+      - name: Prevenir n8n en cas d'echec (ancien mode)
+        if: ${{ failure() && inputs.job_id == '' && env.CALLBACK_URL != '' }}
+        run: |
+          RAISON=$( [ -f out/report.json ] && jq -r '.raison // "erreur pendant le traitement"' out/report.json || echo "erreur pendant le traitement" )
+          jq -n --arg run_url "$RUN_URL" --arg raison "$RAISON" \
+            '{status:"error", run_url:$run_url, raison:$raison}' \
+            | curl -fsS -X POST -H "Content-Type: application/json" --data @- "$CALLBACK_URL"
