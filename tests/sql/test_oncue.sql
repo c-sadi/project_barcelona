@@ -152,4 +152,34 @@ do $$ begin
 end $$;
 reset role;
 
+-- Chaque compte du site lit son propre rôle, comme le fait le site à la connexion (lib/store.tsx)
+do $$
+declare r record; lu text;
+begin
+  for r in select * from (values ('oncue', (select oncue from ids)), ('founder', (select founder from ids)),
+                                 ('monteur', (select monteur from ids)), ('client', (select client from ids))) v(role, uid) loop
+    perform set_config('request.jwt.claim.sub', r.uid::text, true);
+    set local role authenticated;
+    select m.role into lu from public.memberships m where m.user_id = r.uid;
+    perform 1 from public.organizations;
+    perform 1 from public.workspace_assignments;
+    perform 1 from public.invitations;
+    perform 1 from public.style_edits;
+    reset role;
+    assert lu = r.role, format('ÉCHEC : le compte %s ne lit pas son rôle (lu : %s)', r.role, coalesce(lu, 'rien'));
+  end loop;
+end $$;
+reset role;
+
+-- La clé secrète (moteur, routes serveur) a tous les droits sur toutes les tables du schéma public
+do $$
+declare t text;
+begin
+  for t in select format('%I.%I', schemaname, tablename) from pg_tables where schemaname = 'public' loop
+    assert has_table_privilege('service_role', t, 'select, insert, update, delete'),
+      format('ÉCHEC : la clé secrète n''a pas tous les droits sur %s', t);
+  end loop;
+  assert has_schema_privilege('service_role', 'private', 'usage'), 'ÉCHEC : schéma private fermé à la clé secrète';
+end $$;
+
 select 'Tests de la bascule : OK';
