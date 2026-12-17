@@ -1,0 +1,30 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body { height: 100%; }
+html { color-scheme: dark; }
+body {
+  @apply bg-canvas text-ink antialiased;
+}
+
+.thin-scroll { scrollbar-width: thin; scrollbar-color: #333 transparent; }
+.thin-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+.thin-scroll::-webkit-scrollbar-thumb { background: #333; border-radius: 8px; }
+
+input[type="range"].range { -webkit-appearance: none; appearance: none; background: transparent; cursor: pointer; }
+input[type="range"].range::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: #3a3a3a; }
+input[type="range"].range::-webkit-slider-thumb {
+  -webkit-appearance: none; height: 14px; width: 14px; border-radius: 999px; background: #fff; margin-top: -5px;
+  box-shadow: 0 0 0 3px #000;
+}
+input[type="range"].range::-moz-range-track { height: 4px; border-radius: 4px; background: #3a3a3a; }
+input[type="range"].range::-moz-range-thumb { height: 14px; width: 14px; border: 0; border-radius: 999px; background: #fff; }
+
+video::-webkit-media-controls { display: none !important; }
+
+/* Titre en dégradé blanc → gris */
+.brand-gradient-text {
+  background: linear-gradient(180deg, #ffffff 30%, #6a6d6d 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
