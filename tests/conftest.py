@@ -2,6 +2,7 @@
 import copy
 import itertools
 import sys
+import uuid
 from pathlib import Path
 
 import pytest
@@ -64,6 +65,8 @@ class FausseBase:
                 sortie.append(copy.deepcopy(existante))
                 continue
             l.setdefault("id", next(self.ids))
+            if table == "decisions_marque":          # valeur par défaut de la colonne (gen_random_uuid())
+                l.setdefault("jeton", str(uuid.uuid4()))
             l.setdefault("created_at", f"2026-12-17T00:00:{len(t):02d}")
             t.append(l)
             sortie.append(copy.deepcopy(l))

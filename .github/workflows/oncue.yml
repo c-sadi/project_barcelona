@@ -1,14 +1,16 @@
 name: Oncue
 
 # Moteur Oncue (remplace les 4 workflows n8n).
-# - Le site le lance tout de suite (import, Régénérer, Relancer, style enregistré) par l'API GitHub.
+# - La base prévient la route /api/moteur du site (import, Régénérer, Relancer, style enregistré, alerte),
+#   qui vérifie le travail en attente puis lance ce workflow par l'API GitHub.
+# - Chaque passage se termine par l'envoi des e-mails d'alerte en file.
 # - Un passage programmé toutes les heures rattrape ce qui aurait été manqué (comme « Vérifier la plateforme »).
 
 on:
   workflow_dispatch:
     inputs:
       action:
-        description: "plateforme, style, synchro ou tour"
+        description: "plateforme, style, synchro, tour ou alertes"
         required: false
         default: "plateforme"
       brand_id:
@@ -86,6 +88,6 @@ jobs:
               else python3 -m oncue style --brand "$BRAND_ID"; fi
               # puis les autres travaux en attente (import arrivé pendant ce temps…)
               python3 -m oncue plateforme ;;
-            plateforme|synchro|tour) python3 -m oncue "$ACTION" ;;
+            plateforme|synchro|tour|alertes) python3 -m oncue "$ACTION" ;;
             *) echo "Action inconnue : $ACTION"; exit 1 ;;
           esac

@@ -150,12 +150,12 @@ def blocage(cfg, job, etape, minutes):
 
 
 # --------------------------------------------------------------------------- « Prévenir : marque inconnue »
-def marque_inconnue(cfg, titre, marque, video_id):
-    lien = f"{cfg.site_url}/review/{video_id}"
+def marque_inconnue(cfg, titre, marque, jeton):
+    lien = f"{cfg.site_url}/marque/{jeton}"
     html = (f"<p>Bonjour,</p><p>La vidéo <b>{esc(titre)}</b> a été importée sur Oncue, mais la marque choisie "
             f"(<b>{esc(marque)}</b>) n’a pas de style de sous-titres enregistré.</p>"
-            "<p><b>Le traitement est en pause</b> tant que vous n’avez pas répondu. Trois choix sont possibles, depuis la "
-            "cloche des notifications d’Oncue :</p><ul>"
+            "<p><b>Le traitement est en pause</b> tant que vous n’avez pas répondu. Trois choix sont possibles, depuis le "
+            "lien ci-dessous (connexion à Oncue demandée) :</p><ul>"
             "<li><b>Continuer avec le style par défaut</b> : la vidéo est sous-titrée en blanc, police Inter, sans identité de marque.</li>"
             "<li><b>Créer un style pour cette marque</b> : indiquez son nom, ses alias et sa couleur. Le style reprend le style "
             "par défaut et pourra être affiné ensuite dans l’éditeur de style.</li>"

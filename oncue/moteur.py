@@ -71,27 +71,32 @@ class Moteur:
         return "\n".join("- " + str(r["lecon"]).strip() for r in lignes)[:limite]
 
     def signaler(self, video_id, step, message, link="", source="robot", workflow="Devpost-Workflow"):
-        """Journal des erreurs (pipeline_errors) : la base met la vidéo en échec et notifie l'équipe ;
-        puis un e-mail d'alerte par destinataire (« Oncue – Alertes d'échec »)."""
+        """« Signaler l'échec à Oncue » : journal des erreurs (pipeline_errors). La base crée l'alerte de la cloche
+        et met l'e-mail en file (public.alertes_courriel) ; envoyer_alertes() l'expédie."""
         try:
-            ligne = self.db.inserer("pipeline_errors", {"video_id": video_id or None, "source": source, "workflow": workflow,
-                                                        "step": step, "message": str(message)[:1000], "link": link or ""})
+            self.db.inserer("pipeline_errors", {"video_id": video_id or None, "source": source, "workflow": workflow,
+                                                "step": step, "message": str(message)[:1000], "link": link or ""})
         except ErreurSupabase as e:
             print("Journal des erreurs indisponible :", e)
-            return
-        if not video_id or not ligne:
-            return
-        if not self.db.lire("notifications", {"error_id": eq(ligne[0]["id"])}, limite=1):
-            return      # alerte déjà envoyée il y a moins de 10 minutes pour cette vidéo
-        try:
-            courriels.alertes_echec(self.cfg, self.db.rpc("destinataires_alerte", {"p_video": video_id}) or {})
-        except ErreurSupabase as e:
-            print("Destinataires d'alerte indisponibles :", e)
+
+    def envoyer_alertes(self, maximum=50):
+        """« Oncue – Alertes d'échec » : un e-mail par destinataire pour chaque alerte en file
+        (mêmes données que le webhook n8n : notification, infos, destinataires)."""
+        envoyees = 0
+        for a in self.db.lire("alertes_courriel", {"envoye_at": "is.null"}, limite=maximum, ordre="created_at.asc"):
+            try:
+                courriels.alertes_echec(self.cfg, a.get("corps") or {})
+                self.db.modifier("alertes_courriel", {"id": eq(a["id"])}, {"envoye_at": maintenant(), "erreur": None})
+                envoyees += 1
+            except Exception as e:
+                self.db.modifier("alertes_courriel", {"id": eq(a["id"])},
+                                 {"envoye_at": maintenant(), "erreur": f"{type(e).__name__} : {e}"[:500]})
+        return envoyees
 
     # ======================================================================= tour de la plateforme
     def plateforme(self, maximum=10):
         """« Vérifier la plateforme » / « Événement plateforme » : versions à sous-titrer puis vidéos à régénérer."""
-        faits = {"styles": 0, "versions": 0, "regenerations": 0}
+        faits = {"styles": 0, "relances": 0, "versions": 0, "regenerations": 0}
         # Styles enregistrés sur le site et pas encore appliqués (si le lancement « style » a été remplacé par un autre).
         for marque in self.db.lire("brands", {"style_sync": "eq.update_pending"}, colonnes="id"):
             try:
@@ -100,6 +105,22 @@ class Moteur:
             except Exception as e:
                 print("Style non appliqué :", e)
                 self.signaler(None, "style", f"{type(e).__name__} : {e}", self.cfg.url_lancement, source="moteur")
+        # « Relancer » d'une alerte sans commentaire : nouveau rendu au style du client (rerender_requests).
+        for demande in self.db.lire("rerender_requests", {"state": "eq.pending"}, limite=maximum, ordre="created_at.asc"):
+            if not self.db.modifier("rerender_requests", {"id": eq(demande["id"]), "state": "eq.pending"},
+                                    {"state": "taken"}):
+                continue
+            try:
+                video = self.db.premier("videos", {"id": eq(demande["video_id"])})
+                if video:
+                    self.appliquer_style(video["brand_id"], demande["video_id"])
+                self.db.modifier("rerender_requests", {"id": eq(demande["id"])}, {"state": "done"})
+                faits["relances"] += 1
+            except Exception as e:
+                print("Relance non traitée :", e)
+                self.db.modifier("rerender_requests", {"id": eq(demande["id"])}, {"state": "failed"})
+                self.signaler(demande["video_id"], "relance", f"{type(e).__name__} : {e}", self.cfg.url_lancement,
+                              source="moteur")
         vues = set()
         for _ in range(maximum):
             attente = self.db.lire("video_versions", {"subtitle_state": "eq.pending"}, limite=maximum + len(vues),
@@ -170,21 +191,16 @@ class Moteur:
         self._executer(job, lambda video_local: self._sous_titrer(job, video_local))
 
     def marque_inconnue(self, src, video, clients):
-        """Marque sans style : l'équipe choisit dans la cloche d'Oncue (remplace l'e-mail à formulaire de n8n).
-        Renvoie (code, email) pour continuer, ou None (en attente ou génération arrêtée)."""
+        """Marque sans style : l'équipe choisit via le lien reçu par e-mail (remplace le formulaire Gmail de n8n :
+        continuer avec le style par défaut, créer le style, arrêter). Renvoie (code, email) pour continuer,
+        ou None (en attente de réponse ou génération arrêtée)."""
         decision = self.db.premier("decisions_marque", {"video_id": eq(src["video_id"])})
-        if not decision:
+        if not decision or not decision.get("action"):
             self.db.modifier("video_versions", {"id": eq(src["file_id"])}, {"subtitle_state": "attente_marque"})
-            deja = self.db.lire("notifications", {"video_id": eq(src["video_id"]), "kind": "eq.marque_inconnue",
-                                                  "resolved_at": "is.null"}, limite=1)
-            if not deja:
-                equipe = self.db.lire("agency_members", {"agency_id": eq(video.get("agency_id")), "role": "in.(admin,monteur)"})
-                if equipe:
-                    self.db.inserer("notifications", [{"user_id": m["user_id"], "agency_id": video.get("agency_id"),
-                                                       "video_id": src["video_id"], "kind": "marque_inconnue",
-                                                       "title": "Marque non reconnue",
-                                                       "body": f"{src['title']} ({src['marque']})"} for m in equipe])
-                courriels.marque_inconnue(self.cfg, src["title"], src["marque"], src["video_id"])
+            if not decision:
+                decision = self.db.inserer("decisions_marque", {"video_id": src["video_id"], "version_id": src["file_id"],
+                                                                "marque": src["marque"]})[0]
+                courriels.marque_inconnue(self.cfg, src["title"], src["marque"], decision["jeton"])
             return None
         if decision["action"] == "arreter":                        # « Génération arrêtée »
             self.db.modifier("video_versions", {"id": eq(src["file_id"])}, {"subtitle_state": "arrete"})

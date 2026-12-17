@@ -4,6 +4,9 @@
   style --brand ID [--video ID] applique tout de suite le style d'une marque (« Appliquer le style tout de suite »)
   synchro                     synchro des styles plateforme ⇄ robot (« Synchro des styles »)
   tour                        synchro puis plateforme (passage programmé de GitHub Actions)
+  alertes                     envoie seulement les e-mails d'alerte en file
+
+Chaque commande se termine par l'envoi des e-mails d'alerte en file (public.alertes_courriel).
 
 Toute erreur non prévue est écrite dans pipeline_errors (comme « Journaliser l'erreur » d'« Alertes d'échec »).
 """
@@ -38,6 +41,7 @@ def main(argv=None):
     s.add_argument("--video", default=None)
     sous.add_parser("synchro")
     sous.add_parser("tour")
+    sous.add_parser("alertes")
     args = p.parse_args(argv)
 
     charger_env()
@@ -49,6 +53,8 @@ def main(argv=None):
             print("Plateforme :", moteur.plateforme())
         elif args.commande == "style":
             print("Vidéos re-rendues :", moteur.appliquer_style(args.brand, args.video or None))
+        elif args.commande == "alertes":
+            pass
         elif args.commande == "synchro":
             print("Synchro des styles :", styles.synchroniser(moteur.db))
         else:
@@ -63,8 +69,15 @@ def main(argv=None):
                                                   "link": cfg.url_lancement})
         except Exception as e2:
             print("Journal des erreurs indisponible :", e2, file=sys.stderr)
-        return 1
-    return 0
+        code = 1
+    else:
+        code = 0
+    try:
+        print("E-mails d'alerte envoyés :", moteur.envoyer_alertes())
+    except Exception as e:
+        print("E-mails d'alerte non envoyés :", e, file=sys.stderr)
+        code = 1
+    return code
 
 
 if __name__ == "__main__":

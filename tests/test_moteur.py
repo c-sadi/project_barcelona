@@ -32,16 +32,10 @@ def plateforme(db):
                     {"code": "CGI", "nom": "CGI", "actif": True, "alias": ["cgi"], "email": "",
                      "style": {"client": "CGI", "couleurs": {"texte": "#FFFFFF", "mot_cle_accent": "#E31937"}},
                      "glossaire": [{"ecrire": "CGI", "note": "toujours en majuscules"}], "skill_md": "# CGI"}],
-        "agency_members": [{"user_id": "u-admin", "agency_id": AGENCE, "role": "admin"},
-                           {"user_id": "u-monteur", "agency_id": AGENCE, "role": "monteur"},
-                           {"user_id": "u-client", "agency_id": AGENCE, "role": "client"}],
     })
     db.rpcs["agent_context"] = lambda a: {"organization_id": AGENCE, "brand_id": MARQUE,
                                           "glossaire": [{"ecrire": "Oncue", "note": ""}],
                                           "lecons": ["Pas d'emoji dans les sous-titres"]}
-    db.rpcs["destinataires_alerte"] = lambda a: {"notification": {"kind": "echec_sous_titres", "video_id": a["p_video"]},
-                                                 "infos": {"video": "Interview CGI", "client": "CGI"},
-                                                 "destinataires": [{"email": "admin@agence.fr", "role": "founder"}]}
     return db
 
 
@@ -95,7 +89,7 @@ def faux(monkeypatch, tmp_path):
 
 def test_import_jusqu_a_la_version_sous_titree(cfg, plateforme, faux, envois):
     db = plateforme
-    assert Moteur(cfg, db).plateforme() == {"styles": 0, "versions": 1, "regenerations": 0}
+    assert Moteur(cfg, db).plateforme() == {"styles": 0, "relances": 0, "versions": 1, "regenerations": 0}
 
     job = db.tables["Jobs"][0]
     assert job["job_id"] == V1 and job["client_code"] == "CGI" and job["status"] == "review"
@@ -166,14 +160,19 @@ def test_marque_inconnue_puis_decisions(cfg, plateforme, faux, envois):
     m = Moteur(cfg, db)
     m.plateforme()
     assert db.tables["video_versions"][0]["subtitle_state"] == "attente_marque"
-    notifs = db.tables["notifications"]
-    assert {n["user_id"] for n in notifs} == {"u-admin", "u-monteur"} and notifs[0]["kind"] == "marque_inconnue"
-    assert envois[-1][1] == "Marque non reconnue : Interview"
+    decision = db.tables["decisions_marque"][0]
+    assert decision["video_id"] == VIDEO and decision["version_id"] == V1 and decision.get("action") is None
+    assert envois == [("equipe@oncue.test", "Marque non reconnue : Interview")]
     assert "Jobs" not in db.tables
 
-    # « Créer un style » depuis la cloche : nouveau client copié du style par défaut, avec la couleur choisie
-    db.tables["decisions_marque"] = [{"video_id": VIDEO, "action": "creer", "nom": "Nouvelle Marque",
-                                      "alias": ["nm"], "couleur": "#123456"}]
+    # Toujours sans réponse : pas de deuxième e-mail
+    db.tables["video_versions"][0]["subtitle_state"] = "pending"
+    m.plateforme()
+    assert len(envois) == 1 and len(db.tables["decisions_marque"]) == 1
+
+    # « Créer un style » depuis le lien de l'e-mail : nouveau client copié du style par défaut, avec la couleur choisie
+    decision.update(action="creer", nom="Nouvelle Marque", alias=["nm"], couleur="#123456")
+    db.tables["decisions_marque"] = [decision]
     db.tables["video_versions"][0]["subtitle_state"] = "pending"
     m.plateforme()
     client = next(c for c in db.tables["Clients"] if c["nom"] == "Nouvelle Marque")
@@ -269,3 +268,68 @@ def test_fichier_pas_encore_envoye(cfg, plateforme, faux, envois):
     assert Moteur(cfg, db).plateforme()["versions"] == 0
     assert db.tables["video_versions"][0]["subtitle_state"] == "pending"
     assert "pipeline_errors" not in db.tables and faux["robot"].appels == []
+
+
+def test_lien_de_la_marque_inconnue(cfg, plateforme, faux, monkeypatch):
+    html = []
+    monkeypatch.setattr(courriels, "envoyer", lambda cfg, a, sujet, h: html.append(h) or True)
+    plateforme.tables["brands"][0]["name"] = "Inconnue"
+    plateforme.tables["videos"][0]["title"] = "Interview"
+    Moteur(cfg, plateforme).plateforme()
+    jeton = plateforme.tables["decisions_marque"][0]["jeton"]
+    assert f'href="https://oncue.test/marque/{jeton}"' in html[0]
+
+
+def test_alertes_en_file(cfg, db, envois):
+    """« Oncue – Alertes d'échec » : la base met l'alerte en file, le moteur envoie un e-mail par destinataire."""
+    corps = {"notification": {"kind": "echec_sous_titres", "video_id": VIDEO},
+             "infos": {"video": "Interview CGI", "client": "CGI", "agence": "Capt Production"},
+             "destinataires": [{"email": "founder@agence.fr", "nom": "Brou", "role": "founder"},
+                               {"email": "monteur@agence.fr", "nom": "", "role": "monteur"}]}
+    db.tables["alertes_courriel"] = [{"id": "a1", "corps": corps, "envoye_at": None},
+                                     {"id": "a0", "corps": {}, "envoye_at": "2026-12-16T00:00:00"}]
+    m = Moteur(cfg, db)
+    assert m.envoyer_alertes() == 1
+    assert envois == [("founder@agence.fr", "Échec : Interview CGI"), ("monteur@agence.fr", "Échec : Interview CGI")]
+    assert db.tables["alertes_courriel"][0]["envoye_at"] and db.tables["alertes_courriel"][0]["erreur"] is None
+    assert m.envoyer_alertes() == 0       # rien n'est envoyé deux fois
+
+
+def test_alerte_comptes_de_demo_vers_secours(cfg, db, envois):
+    db.tables["alertes_courriel"] = [{"id": "a1", "envoye_at": None, "corps": {
+        "notification": {"kind": "echec_version", "video_id": VIDEO}, "infos": {"video": "Démo"},
+        "destinataires": [{"email": "demo-founder@oncue.test", "role": "founder"}]}}]
+    Moteur(cfg, db).envoyer_alertes()
+    assert envois == [("secours@oncue.test", "Échec : Démo")]
+
+
+def test_echec_signale_sans_email_direct(cfg, plateforme, faux, envois):
+    """L'échec est seulement journalisé : c'est la base qui crée l'alerte et met l'e-mail en file."""
+    faux["robot"].echec = "transcription"
+    Moteur(cfg, plateforme).plateforme()
+    assert plateforme.tables["pipeline_errors"][0]["source"] == "robot"
+    assert not any(s.startswith("Échec :") for _, s in envois)     # pas d'e-mail d'alerte envoyé en direct
+
+
+def test_relance_au_style_du_client(cfg, plateforme, faux, envois, monkeypatch):
+    """Bouton « Relancer » sans commentaire : demande dans rerender_requests, traitée par « Appliquer le style »."""
+    db = plateforme
+    db.tables["video_versions"][0]["subtitle_state"] = "done"
+    db.tables["rerender_requests"] = [{"id": "r1", "video_id": VIDEO, "state": "pending", "created_at": "1"}]
+    vu = []
+    monkeypatch.setattr(Moteur, "appliquer_style", lambda self, brand, video=None: vu.append((brand, video)) or 1)
+    assert Moteur(cfg, db).plateforme()["relances"] == 1
+    assert vu == [(MARQUE, VIDEO)] and db.tables["rerender_requests"][0]["state"] == "done"
+
+
+def test_relance_en_echec(cfg, plateforme, faux, envois, monkeypatch):
+    db = plateforme
+    db.tables["video_versions"][0]["subtitle_state"] = "done"
+    db.tables["rerender_requests"] = [{"id": "r1", "video_id": VIDEO, "state": "pending", "created_at": "1"}]
+
+    def casse(self, brand, video=None):
+        raise RuntimeError("robot indisponible")
+    monkeypatch.setattr(Moteur, "appliquer_style", casse)
+    Moteur(cfg, db).plateforme()
+    assert db.tables["rerender_requests"][0]["state"] == "failed"
+    assert db.tables["pipeline_errors"][0]["source"] == "moteur" and db.tables["pipeline_errors"][0]["video_id"] == VIDEO
