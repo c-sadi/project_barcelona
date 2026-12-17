@@ -1,0 +1,91 @@
+name: Oncue
+
+# Moteur Oncue (remplace les 4 workflows n8n).
+# - Le site le lance tout de suite (import, Régénérer, Relancer, style enregistré) par l'API GitHub.
+# - Un passage programmé toutes les heures rattrape ce qui aurait été manqué (comme « Vérifier la plateforme »).
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "plateforme, style, synchro ou tour"
+        required: false
+        default: "plateforme"
+      brand_id:
+        description: "Marque dont le style vient d'être enregistré (action style)"
+        required: false
+        default: ""
+      video_id:
+        description: "Limiter le re-rendu du style à cette vidéo (action style)"
+        required: false
+        default: ""
+  schedule:
+    - cron: "17 * * * *"
+
+permissions:
+  contents: read
+
+# Un seul passage à la fois : un import pendant un rendu attend son tour au lieu de doubler le travail.
+concurrency:
+  group: oncue-moteur
+  cancel-in-progress: false
+
+jobs:
+  moteur:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      SMTP_HOST: ${{ vars.SMTP_HOST }}
+      SMTP_PORT: ${{ vars.SMTP_PORT }}
+      SMTP_USER: ${{ secrets.SMTP_USER }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+      EMAIL_FROM: ${{ vars.EMAIL_FROM }}
+      ONCUE_SITE_URL: ${{ vars.ONCUE_SITE_URL }}
+      ONCUE_EMAIL_EQUIPE: ${{ vars.ONCUE_EMAIL_EQUIPE }}
+      ONCUE_EMAIL_SECOURS: ${{ vars.ONCUE_EMAIL_SECOURS }}
+      ONCUE_DELAI_PHASE_MINUTES: ${{ vars.ONCUE_DELAI_PHASE_MINUTES }}
+      ACTION: ${{ inputs.action || 'tour' }}
+      BRAND_ID: ${{ inputs.brand_id }}
+      VIDEO_ID: ${{ inputs.video_id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer Pillow (mesure exacte des sous-titres)
+        run: python3 -m pip install --quiet pillow || python3 -m pip install --quiet --break-system-packages pillow
+
+      - name: Installer FFmpeg
+        timeout-minutes: 8
+        run: |
+          ok=0
+          for i in 1 2 3; do
+            rm -rf /tmp/ff /tmp/ff.tar.xz
+            if timeout 120 bash -c 'curl -fsSL --connect-timeout 15 -o /tmp/ff.tar.xz https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz && mkdir -p /tmp/ff && tar -xf /tmp/ff.tar.xz -C /tmp/ff --strip-components=1'; then
+              sudo install -m 755 /tmp/ff/bin/ffmpeg /usr/local/bin/ffmpeg
+              sudo install -m 755 /tmp/ff/bin/ffprobe /usr/local/bin/ffprobe
+              ok=1
+              break
+            fi
+            echo "Telechargement de FFmpeg : essai $i echoue"
+            sleep 3
+          done
+          if [ "$ok" != 1 ]; then
+            timeout 180 bash -c 'sudo apt-get -o Acquire::Retries=3 update -y && sudo apt-get -o Acquire::Retries=3 install -y ffmpeg fonts-dejavu-core'
+          fi
+          ffmpeg -hide_banner -filters | grep -q " ass " && ffmpeg -hide_banner -encoders | grep -q libx264
+
+      - name: Lancer le moteur
+        run: |
+          case "$ACTION" in
+            style)
+              if [ -z "$BRAND_ID" ]; then echo "brand_id manquant"; exit 1; fi
+              if [ -n "$VIDEO_ID" ]; then python3 -m oncue style --brand "$BRAND_ID" --video "$VIDEO_ID"
+              else python3 -m oncue style --brand "$BRAND_ID"; fi
+              # puis les autres travaux en attente (import arrivé pendant ce temps…)
+              python3 -m oncue plateforme ;;
+            plateforme|synchro|tour) python3 -m oncue "$ACTION" ;;
+            *) echo "Action inconnue : $ACTION"; exit 1 ;;
+          esac

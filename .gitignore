@@ -237,3 +237,6 @@ web/.env*.local
 .vercel/
 !web/lib/
 !web/src/lib/
+
+# Dossier de travail du moteur Oncue (vidéos téléchargées, rendus)
+travail/

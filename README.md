@@ -1,31 +1,61 @@
 # project_barcelona — Oncue
 
-Plateforme de révision vidéo **Oncue** et robot de sous-titrage automatique piloté par **n8n**.
+Plateforme de révision vidéo **Oncue** et robot de sous-titrage automatique. Tout tourne sur nos comptes :
+Supabase `gzjhgraaonrutvbgjjbc`, GitHub Actions de ce dépôt, Vercel. **Pas de n8n** : ses 4 workflows sont
+réécrits en Python dans `oncue/`, avec le même comportement.
 
 ```
-Site Oncue (web/, Vercel)  ──import / régénérer / style──▶  n8n (n8n/oncue/)
-        ▲                                                    │  agents Gemini (sous-titrage, contrôle qualité, retours)
-        │ nouvelles versions, alertes                        ▼
-Supabase (supabase/migrations)  ◀────────────  GitHub Actions « Sous-titres » (.github/workflows/subtitles.yml)
-                                                 scripts/process.py + render.py (Groq Whisper + gpt-oss-120b, FFmpeg)
+Site Oncue (web/, Vercel) ──import / Régénérer / Relancer / style──▶ API GitHub (workflow_dispatch)
+        ▲                                                                  │
+        │ versions sous-titrées, notifications, e-mails                    ▼
+Supabase (supabase/migrations) ◀──────────── GitHub Actions « Oncue » : python -m oncue
+                                               ├─ agents Gemini (sous-titrage, contrôle qualité, retours)
+                                               └─ scripts/process.py + render.py (Groq Whisper + gpt-oss-120b, FFmpeg)
 ```
 
 | Dossier / fichier | Rôle |
 |---|---|
 | `web/` | Site Next.js : connexion, rôles (Oncue, Admin agence, Monteur, Client final), vidéos, révision, style, cloche, Agents IA. |
-| `supabase/migrations/` | Schéma, sécurité par rôle (RLS), tables du robot (`Clients`, `Jobs`, `Animations`). |
-| `n8n/oncue/` | Nos copies des 4 workflows n8n (à importer dans **notre** n8n). Voir `n8n/oncue/README.md`. |
-| `.github/workflows/subtitles.yml` | Le robot lancé par n8n (ne pas renommer : n8n l'appelle par son id). |
+| `supabase/migrations/` | Schéma, sécurité par rôle (RLS), tables du robot (`Clients`, `Jobs`, `Animations`, `agent_lecons`), alertes. |
+| `oncue/` | Le moteur Python qui remplace n8n (voir le tableau ci-dessous). |
+| `.github/workflows/oncue.yml` | Lance le moteur : à la demande du site et toutes les heures (rattrapage). |
+| `.github/workflows/subtitles.yml` | Le robot seul, lancé à la main (test d'une vidéo). |
 | `scripts/process.py`, `scripts/render.py` | Transcription (Groq `whisper-large-v3`), correction (`openai/gpt-oss-120b`), rendu FFmpeg, captures. |
-| `scripts/pipeline.py`, `scripts/apprendre.py` | Notre ancien pipeline local (conservé). |
-| `styles/`, `fonts/`, `clients.json` | Styles et polices de secours (Supabase `Clients.style` reste la source de vérité). |
+| `styles/`, `fonts/`, `clients.json` | Styles de départ et polices (Supabase `Clients.style` reste la source de vérité). |
+| `tests/` | Tests du moteur (`pytest`) et des migrations (`tests/sql/rejouer.sh`). |
 
-## Phases du robot (pilotées par n8n)
+## Correspondance n8n → Python
 
-- `transcription` : vidéo → `mots.json` (mot, début, fin).
-- `render` : sous-titres validés par l'agent → vidéo incrustée, `.srt`, captures pour le contrôle qualité.
+| Workflow n8n d'origine | Python |
+|---|---|
+| Devpost-Workflow : « Vérifier la plateforme » / « Événement plateforme » | `python -m oncue plateforme` → `Moteur.plateforme()` |
+| … import → transcription → agent sous-titrage → rendu → contrôle qualité → nouvelle version | `Moteur.traiter_version()`, `rendre_et_controler()`, `publier()` |
+| … commentaires → agent retours → réponses + re-rendu | `Moteur.traiter_retours()` |
+| … attente 5 min / « Bloqué ? » | délai par phase (`ONCUE_DELAI_PHASE_MINUTES`, 5 par défaut) → `Moteur.delai()` |
+| … e-mail « marque inconnue » avec formulaire | choix dans la cloche du site (`decider_marque`) + e-mail avec lien |
+| … table de données n8n « leçons » | table Supabase `agent_lecons` |
+| Oncue – Appliquer le style tout de suite | `python -m oncue style --brand ID [--video ID]` |
+| Oncue – Synchro des styles (toutes les 2 min) | `python -m oncue synchro` (dans chaque passage `tour`) |
+| Oncue – Alertes d'échec | trigger SQL `signaler_echec` + `destinataires_alerte` + `courriels.alertes_echec` |
 
-Secrets GitHub Actions requis : `GROQ_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`.
+Modèles, prompts système, schémas de sortie et réglages repris à l'identique (`oncue/prompts/`) ;
+`tests/test_parite_n8n.py` exécute le code JavaScript d'origine avec Node et vérifie que le Python donne le même
+résultat (quand les exports d'origine sont présents en local dans `n8n/origine/`, ignoré par git).
+
+## Lancer en local
+
+```bash
+cp .env.example .env      # puis remplir les clés (le fichier .env n'est jamais commité)
+python3 -m pip install pillow pytest
+python3 -m pytest -q tests
+python3 -m oncue tour     # nécessite ffmpeg
+```
+
+## Secrets et variables GitHub Actions (Settings → Secrets and variables → Actions)
+
+- Secrets : `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `SMTP_USER`, `SMTP_PASSWORD`.
+- Variables : `ONCUE_SITE_URL`, `ONCUE_EMAIL_EQUIPE`, `ONCUE_EMAIL_SECOURS`, `EMAIL_FROM`, `SMTP_HOST`, `SMTP_PORT`,
+  `ONCUE_DELAI_PHASE_MINUTES` (facultatives sauf les deux premières).
 
 Le robot vient du dépôt public LalieWd/Capt-Production (branche `main`, récupéré en lecture seule,
 remote `source-lalie`, envoi désactivé). Rien n'est jamais renvoyé vers ce dépôt ni vers leurs services.

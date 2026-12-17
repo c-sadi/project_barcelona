@@ -1,0 +1,71 @@
+"""Point d'entrée : python -m oncue <commande>
+
+  plateforme                  versions à sous-titrer + vidéos à régénérer (« Vérifier la plateforme » / « Événement plateforme »)
+  style --brand ID [--video ID] applique tout de suite le style d'une marque (« Appliquer le style tout de suite »)
+  synchro                     synchro des styles plateforme ⇄ robot (« Synchro des styles »)
+  tour                        synchro puis plateforme (passage programmé de GitHub Actions)
+
+Toute erreur non prévue est écrite dans pipeline_errors (comme « Journaliser l'erreur » d'« Alertes d'échec »).
+"""
+import argparse
+import os
+import sys
+import traceback
+
+from . import styles
+from .config import RACINE, Config
+from .moteur import Moteur
+
+
+def charger_env(chemin=RACINE / ".env"):
+    """En local : lit .env (jamais commité) sans écraser les variables déjà définies."""
+    if not chemin.exists():
+        return
+    for ligne in chemin.read_text(encoding="utf-8").splitlines():
+        ligne = ligne.strip()
+        if not ligne or ligne.startswith("#") or "=" not in ligne:
+            continue
+        nom, valeur = ligne.split("=", 1)
+        os.environ.setdefault(nom.strip(), valeur.strip().strip('"').strip("'"))
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="oncue", description="Moteur Oncue (remplace les workflows n8n)")
+    sous = p.add_subparsers(dest="commande", required=True)
+    sous.add_parser("plateforme")
+    s = sous.add_parser("style")
+    s.add_argument("--brand", required=True)
+    s.add_argument("--video", default=None)
+    sous.add_parser("synchro")
+    sous.add_parser("tour")
+    args = p.parse_args(argv)
+
+    charger_env()
+    cfg = Config.depuis_env()
+    cfg.verifier()
+    moteur = Moteur(cfg)
+    try:
+        if args.commande == "plateforme":
+            print("Plateforme :", moteur.plateforme())
+        elif args.commande == "style":
+            print("Vidéos re-rendues :", moteur.appliquer_style(args.brand, args.video or None))
+        elif args.commande == "synchro":
+            print("Synchro des styles :", styles.synchroniser(moteur.db))
+        else:
+            print("Synchro des styles :", styles.synchroniser(moteur.db))
+            print("Plateforme :", moteur.plateforme())
+    except Exception as e:
+        traceback.print_exc()
+        try:
+            moteur.db.inserer("pipeline_errors", {"source": "moteur", "workflow": f"oncue {args.commande}",
+                                                  "step": moteur.phase or args.commande,
+                                                  "message": f"{type(e).__name__} : {e}"[:1000],
+                                                  "link": cfg.url_lancement})
+        except Exception as e2:
+            print("Journal des erreurs indisponible :", e2, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,280 @@
+{
+ "sous_titrage": {
+  "type": "object",
+  "properties": {
+   "subs": {
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "start": {
+       "type": "number",
+       "description": "Début en secondes"
+      },
+      "end": {
+       "type": "number",
+       "description": "Fin en secondes"
+      },
+      "text": {
+       "type": "string",
+       "description": "Texte affiché, sur une seule ligne (le robot fait la mise en page)"
+      },
+      "highlight": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "description": "Mots à mettre en avant"
+      },
+      "impact": {
+       "description": "Mots ou courte phrase à mettre en impact (police et couleur de la marque + gras, agrandi ou capitales). Le plus souvent vide.",
+       "items": {
+        "properties": {
+         "effets": {
+          "items": {
+           "enum": [
+            "gras",
+            "agrandi",
+            "capitales"
+           ],
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "texte": {
+          "description": "1 à 4 mots exacts du sous-titre",
+          "type": "string"
+         }
+        },
+        "required": [
+         "texte"
+        ],
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "genre": {
+       "description": "Genre de style de ce sous-titre. Absent = style du client (cas le plus fréquent).",
+       "enum": [
+        "corporate",
+        "impact",
+        "karaoke"
+       ],
+       "type": "string"
+      },
+      "accent": {
+       "description": "Mot en couleur d'accentuation de la marque (1 mot du sous-titre, souvent le dernier mot porteur d'idée)",
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "emoji": {
+       "type": "string",
+       "description": "Un emoji affiché au-dessus du sous-titre. Seulement si le client veut des emojis, sinon absent."
+      }
+     },
+     "required": [
+      "start",
+      "end",
+      "text"
+     ]
+    }
+   },
+   "style": {
+    "type": "object",
+    "description": "Ajustements de style à appliquer au rendu (couleurs, police, position). Objet vide si aucun."
+   },
+   "notes": {
+    "type": "string",
+    "description": "Résumé des corrections faites"
+   }
+  },
+  "required": [
+   "subs",
+   "notes"
+  ]
+ },
+ "controle": {
+  "type": "object",
+  "properties": {
+   "decision": {
+    "type": "string",
+    "enum": [
+     "ok",
+     "refaire"
+    ]
+   },
+   "problemes": {
+    "type": "array",
+    "items": {
+     "type": "string"
+    },
+    "description": "Problèmes vus sur les images"
+   },
+   "subs": {
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "start": {
+       "type": "number",
+       "description": "Début en secondes"
+      },
+      "end": {
+       "type": "number",
+       "description": "Fin en secondes"
+      },
+      "text": {
+       "type": "string",
+       "description": "Texte affiché (1 à 2 lignes)"
+      },
+      "highlight": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "description": "Mots à mettre en avant"
+      },
+      "impact": {
+       "description": "Mots ou courte phrase à mettre en impact (police et couleur de la marque + gras, agrandi ou capitales). Le plus souvent vide.",
+       "items": {
+        "properties": {
+         "effets": {
+          "items": {
+           "enum": [
+            "gras",
+            "agrandi",
+            "capitales"
+           ],
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "texte": {
+          "description": "1 à 4 mots exacts du sous-titre",
+          "type": "string"
+         }
+        },
+        "required": [
+         "texte"
+        ],
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "genre": {
+       "description": "Genre de style de ce sous-titre. Absent = style du client.",
+       "enum": [
+        "corporate",
+        "impact",
+        "karaoke"
+       ],
+       "type": "string"
+      },
+      "accent": {
+       "description": "Mot en couleur d'accentuation de la marque",
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "emoji": {
+       "type": "string",
+       "description": "Emoji du sous-titre, à conserver tel quel"
+      }
+     },
+     "required": [
+      "start",
+      "end",
+      "text"
+     ]
+    },
+    "description": "subs.json corrigé si decision = refaire, sinon tableau vide"
+   },
+   "style": {
+    "type": "object",
+    "description": "Ajustements de style corrigés si decision = refaire, sinon objet vide"
+   }
+  },
+  "required": [
+   "decision",
+   "problemes"
+  ]
+ },
+ "retours": {
+  "properties": {
+   "reponses": {
+    "items": {
+     "properties": {
+      "id": {
+       "description": "Identifiant du commentaire (c1, c2…)",
+       "type": "string"
+      },
+      "reponse": {
+       "description": "Réponse courte au relecteur",
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "reponse"
+     ],
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "retouches": {
+    "description": "Retouches à appliquer, vide si aucune",
+    "items": {
+     "properties": {
+      "debut": {
+       "type": "number"
+      },
+      "fin": {
+       "type": "number"
+      },
+      "index": {
+       "description": "Numéro # du sous-titre",
+       "type": "integer"
+      },
+      "texte": {
+       "description": "Nouveau texte",
+       "type": "string"
+      }
+     },
+     "required": [
+      "index"
+     ],
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "lecons": {
+    "type": "array",
+    "description": "Préférences durables à retenir pour les prochaines vidéos de la marque. Vide le plus souvent.",
+    "items": {
+     "type": "object",
+     "properties": {
+      "id": {
+       "type": "string",
+       "description": "Commentaire d'origine (c1, c2…)"
+      },
+      "consigne": {
+       "type": "string",
+       "description": "Règle générale courte, à l'impératif"
+      }
+     },
+     "required": [
+      "id",
+      "consigne"
+     ]
+    }
+   }
+  },
+  "required": [
+   "reponses"
+  ],
+  "type": "object"
+ }
+}
