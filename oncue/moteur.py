@@ -100,10 +100,17 @@ class Moteur:
             except Exception as e:
                 print("Style non appliqué :", e)
                 self.signaler(None, "style", f"{type(e).__name__} : {e}", self.cfg.url_lancement, source="moteur")
+        vues = set()
         for _ in range(maximum):
-            v = self.db.premier("video_versions", {"subtitle_state": "eq.pending"}, ordre="created_at.asc")
+            attente = self.db.lire("video_versions", {"subtitle_state": "eq.pending"}, limite=maximum + len(vues),
+                                   ordre="created_at.asc")
+            v = next((x for x in attente if x["id"] not in vues), None)
             if not v:
                 break
+            vues.add(v["id"])
+            if not self._fichier_envoye(v):
+                print(f"Version {v['id']} : fichier pas encore envoyé, elle sera traitée au prochain passage")
+                continue
             self.traiter_version(v)
             faits["versions"] += 1
         for _ in range(maximum):
@@ -113,6 +120,14 @@ class Moteur:
             self.traiter_retours(video)
             faits["regenerations"] += 1
         return faits
+
+    def _fichier_envoye(self, version):
+        """Le site crée la version avant d'envoyer le fichier : on n'y touche pas tant que le fichier n'est pas là."""
+        try:
+            self.db.signer("videos", version["storage_path"], 60)
+            return True
+        except ErreurSupabase:
+            return False
 
     # ======================================================================= nouvelle version → sous-titrage
     def traiter_version(self, version):

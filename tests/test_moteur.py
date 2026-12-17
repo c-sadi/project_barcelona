@@ -257,3 +257,15 @@ def test_appliquer_le_style_tout_de_suite(cfg, plateforme, faux, envois):
     assert json.loads(rendu["style"])["couleurs"]["texte"] == "#000000"
     assert db.tables["videos"][0]["status"] == "requires_validation"
     assert max(v["number"] for v in db.tables["video_versions"]) == 2
+
+
+def test_fichier_pas_encore_envoye(cfg, plateforme, faux, envois):
+    """Le moteur passe pendant que le site envoie encore le fichier : la version attend, sans alerte."""
+    db = plateforme
+
+    def signer(bucket, chemin, duree=604800):
+        raise moteur.ErreurSupabase("Object not found")
+    db.signer = signer
+    assert Moteur(cfg, db).plateforme()["versions"] == 0
+    assert db.tables["video_versions"][0]["subtitle_state"] == "pending"
+    assert "pipeline_errors" not in db.tables and faux["robot"].appels == []
