@@ -65,7 +65,7 @@ L'équipe Oncue peut créer une invitation « sans e-mail » (`invitations.sans_
 
 | Identifiant | Rôle | Périmètre |
 |---|---|---|
-| lorenzo@capt.com | founder | Capt Production |
+| demo-founder@capt.com | founder | Capt Production |
 | demo-monteur@capt.com | monteur | Forvis Mazars, Crit, HETIC |
 | demo-client@capt.com | client | Forvis Mazars |
 
