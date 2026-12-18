@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Check, Clock, Download, Folder, MessageSquare, Trash2, UserRound } from "lucide-react";
+import { Check, CircleCheck, Clock, Download, Folder, MessageSquare, Trash2, UserRound } from "lucide-react";
 import { useStore } from "@/lib/store";
 import type { Asset, Folder as FolderT } from "@/lib/types";
 import { cn, descendantIds, duration, shortDate, timeAgo } from "@/lib/utils";
@@ -117,7 +117,8 @@ export function AssetCard({ asset, selected, onSelect, showClient }: { asset: As
         </p>
         <div className="mt-3 flex h-7 items-center justify-between">
           <Meta asset={asset} />
-          <span onClick={stop}>
+          <span onClick={stop} className="flex items-center gap-1.5">
+            <PublishedBadge asset={asset} />
             <StatusMenu assetId={asset.id} status={asset.status} running={asset.running} />
           </span>
         </div>
@@ -190,6 +191,7 @@ export function AssetRow({ asset, selected, onSelect }: { asset: Asset; selected
       <td className="px-3 text-[13px] text-ink-muted">{timeAgo(asset.updatedAt)}</td>
       <td className="pr-4 text-right" onClick={stop}>
         <div className="flex items-center justify-end gap-1">
+          <PublishedBadge asset={asset} />
           <StatusMenu assetId={asset.id} status={asset.status} running={asset.running} />
           <DownloadButton asset={asset} className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100" />
           <DeleteButton asset={asset} className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100" />
@@ -223,5 +225,19 @@ export function AssetTable({ assets, selected, onSelect }: { assets: Asset[]; se
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** Badge « Publiée » : la vidéo a été marquée comme publiée sur au moins un réseau (fenêtre « Publier »). */
+const NOMS_RESEAUX: Record<string, string> = { youtube: "YouTube", tiktok: "TikTok", instagram: "Instagram", linkedin: "LinkedIn" };
+
+function PublishedBadge({ asset }: { asset: Asset }) {
+  if (!asset.publications.length) return null;
+  const reseaux = Array.from(new Set(asset.publications.map((p) => NOMS_RESEAUX[p.reseau] ?? p.reseau)));
+  return (
+    <span title={`Publiée sur ${reseaux.join(", ")}`}
+      className="flex h-6 items-center gap-1 whitespace-nowrap rounded-md bg-emerald-500/15 px-1.5 text-[11px] font-semibold text-emerald-300">
+      <CircleCheck className="h-3.5 w-3.5" /> Publiée
+    </span>
   );
 }

@@ -256,4 +256,33 @@ begin
           where u.email = 'pas.encore@exemple.test') = 'founder', 'ÉCHEC : invitation non appliquée à l''inscription';
 end $$;
 
+-- Suivi des publications : le client marque une publication sur sa vidéo, pas sur celle d'un autre workspace
+do $$
+declare v uuid := (select video from ids); c uuid := (select client from ids);
+        autre uuid := gen_random_uuid();
+        n int;
+begin
+  insert into public.videos (id, brand_id, title)
+  select autre, id, 'Vidéo d''un autre workspace' from public.brands where id <> private.video_brand(v) limit 1;
+  insert into public.video_versions (video_id, number, storage_path) values (autre, 1, autre || '/v1.mp4');
+  perform set_config('request.jwt.claim.sub', c::text, true);
+  set local role authenticated;
+  insert into public.publications (video_id, version, reseau, lien) values (v, 1, 'youtube', 'https://youtu.be/abc');
+  begin
+    insert into public.publications (video_id, version, reseau) values (autre, 1, 'tiktok');
+    raise exception 'ÉCHEC : publication acceptée hors de son workspace';
+  exception when insufficient_privilege or foreign_key_violation then null;
+  end;
+  begin
+    insert into public.publications (video_id, version, reseau, lien) values (v, 1, 'tiktok', 'javascript:alert(1)');
+    raise exception 'ÉCHEC : lien non https accepté';
+  exception when check_violation then null;
+  end;
+  select count(*) into n from public.publications;
+  reset role;
+  assert n = 1, format('ÉCHEC : le client devrait lire 1 publication, il en lit %s', n);
+  assert (select publie_par from public.publications where reseau = 'youtube') = c, 'ÉCHEC : auteur non enregistré';
+end $$;
+reset role;
+
 select 'Tests de la bascule : OK';

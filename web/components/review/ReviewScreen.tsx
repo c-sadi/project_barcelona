@@ -407,7 +407,7 @@ export function ReviewScreen({ asset }: { asset: Asset }) {
               title="Publier la vidéo approuvée sur YouTube, TikTok, Instagram ou LinkedIn"
               className="flex h-9 items-center gap-2 rounded-lg bg-[#9a7cf0] px-3 text-[13px] font-bold text-white hover:brightness-110 sm:px-4"
             >
-              <Send className="h-4 w-4" /> <span className="hidden sm:inline">Publier</span>
+              <Send className="h-4 w-4" /> <span className="hidden sm:inline">{asset.publications.length ? `Publiée (${asset.publications.length})` : "Publier"}</span>
             </button>
           )}
 

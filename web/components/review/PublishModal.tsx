@@ -1,18 +1,19 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Check, ClipboardCopy, Download, ExternalLink, Instagram, Linkedin, Music2, Youtube } from "lucide-react";
+import { Check, CircleCheck, ClipboardCopy, Download, ExternalLink, Instagram, Linkedin, Music2, X, Youtube } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { useStore } from "@/lib/store";
-import type { Asset } from "@/lib/types";
+import type { Asset, Reseau as ReseauId } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 /**
  * Publier une vidéo approuvée sur un réseau social, sans connexion de compte ni clé :
  * 1. télécharger la vidéo finale, 2. copier le texte de la publication, 3. ouvrir la page d'envoi du réseau.
  * La personne dépose le fichier et colle le texte : elle garde la main sur ce qui est publié.
+ * 4. « Marquer comme publiée » (lien facultatif) : le site s'en souvient (table publications).
  */
-type Reseau = { id: string; nom: string; icone: typeof Youtube; url: string; limite: number; conseil: string };
+type Reseau = { id: ReseauId; nom: string; icone: typeof Youtube; url: string; limite: number; conseil: string };
 
 const RESEAUX: Reseau[] = [
   { id: "youtube", nom: "YouTube Shorts", icone: Youtube, url: "https://www.youtube.com/upload", limite: 100,
@@ -26,18 +27,30 @@ const RESEAUX: Reseau[] = [
 ];
 
 export function PublishModal({ open, onClose, asset, version }: { open: boolean; onClose: () => void; asset: Asset; version: number }) {
-  const { downloadVersion, toast } = useStore();
+  const { downloadVersion, toast, markPublished, removePublication, userById, me, can } = useStore();
+  const [lien, setLien] = useState("");
+  const [envoi, setEnvoi] = useState(false);
   const [reseau, setReseau] = useState<Reseau>(RESEAUX[0]);
   const [texte, setTexte] = useState(asset.title);
   const [faits, setFaits] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
-    if (open) { setTexte(asset.title); setFaits({}); }
+    if (open) { setTexte(asset.title); setFaits({}); setLien(""); }
   }, [open, asset.title]);
 
   const marquer = (etape: string) => setFaits((f) => ({ ...f, [`${reseau.id}-${etape}`]: true }));
   const fait = (etape: string) => !!faits[`${reseau.id}-${etape}`];
   const trop = texte.length > reseau.limite;
+  const lienValide = !lien.trim() || /^https:\/\/\S+$/i.test(lien.trim());
+  const nomReseau = (id: string) => RESEAUX.find((r) => r.id === id)?.nom ?? id;
+
+  const marquerPubliee = async () => {
+    if (!lienValide) return toast("Le lien doit commencer par https://", true);
+    setEnvoi(true);
+    const ok = await markPublished(asset.id, version, reseau.id, lien.trim() || null);
+    setEnvoi(false);
+    if (ok) { setLien(""); toast(`Publication sur ${reseau.nom} enregistrée`); }
+  };
 
   const copier = async () => {
     try {
@@ -113,6 +126,57 @@ export function PublishModal({ open, onClose, asset, version }: { open: boolean;
         </ol>
 
         <p className="rounded-lg bg-surface-2 p-3 text-[12.5px] leading-relaxed text-ink-muted">{reseau.conseil}</p>
+
+        <div className="border-t border-line pt-4">
+          <label htmlFor="lien-publication" className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-faint">
+            4. Une fois publiée sur {reseau.nom}
+          </label>
+          <div className="mt-1.5 flex gap-2">
+            <input
+              id="lien-publication"
+              value={lien}
+              onChange={(e) => setLien(e.target.value)}
+              placeholder="Lien de la publication (facultatif), https://…"
+              className={cn("h-10 min-w-0 flex-1 rounded-lg bg-surface-2 px-3 text-[13px] text-ink outline-none focus:ring-1 focus:ring-white/40",
+                !lienValide && "ring-1 ring-red-400")}
+            />
+            <button
+              onClick={marquerPubliee}
+              disabled={envoi || !lienValide}
+              className="flex h-10 shrink-0 items-center gap-1.5 rounded-lg bg-white px-3.5 text-[13px] font-bold text-black hover:bg-accent-hover disabled:opacity-40"
+            >
+              <CircleCheck className="h-4 w-4" /> Marquer comme publiée
+            </button>
+          </div>
+        </div>
+
+        {asset.publications.length > 0 && (
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-faint">Déjà publiée</p>
+            <ul className="mt-1.5 space-y-1.5">
+              {asset.publications.map((p) => (
+                <li key={p.id} className="flex items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 text-[12.5px] text-ink-soft">
+                  <CircleCheck className="h-4 w-4 shrink-0 text-emerald-400" />
+                  <span className="min-w-0 flex-1 truncate">
+                    <span className="font-semibold text-ink">{nomReseau(p.reseau)}</span>
+                    {` · V${p.version} · ${new Date(p.at).toLocaleDateString("fr-FR")}`}
+                    {p.by ? ` · ${userById(p.by).name}` : ""}
+                  </span>
+                  {p.lien && (
+                    <a href={p.lien} target="_blank" rel="noopener noreferrer" className="flex shrink-0 items-center gap-1 font-semibold text-ink hover:underline">
+                      Voir <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  )}
+                  {(p.by === me?.id || can("approve")) && (
+                    <button onClick={() => removePublication(p.id)} className="rounded-md p-1 text-ink-muted hover:bg-surface-3 hover:text-ink" aria-label={`Retirer la publication ${nomReseau(p.reseau)}`}>
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
       <div className="flex justify-end border-t border-line px-6 py-4">
         <button onClick={onClose} className="h-9 rounded-lg bg-white px-4 text-[13px] font-bold text-black hover:bg-accent-hover">Terminé</button>

@@ -5,7 +5,7 @@ import type { Session } from "@supabase/supabase-js";
 import { AI_USER, makeUser, ROOT_ID, UNKNOWN_USER } from "./data";
 import { analyzeVideo, extOf, uploadWithProgress } from "./media";
 import { MAX_UPLOAD_BYTES, supabase } from "./supabase";
-import type { Asset, Brand, Comment, Folder, Org, Status, Usage, User, Version } from "./types";
+import type { Asset, Brand, Comment, Folder, Org, Publication, Reseau, Status, Usage, User, Version } from "./types";
 import { archiveFolderId, aspectOf, brandFolderId, campaignFolderId } from "./utils";
 import { buildPack, recordInitialStyle } from "./brandStyle";
 import type { StyleV2 } from "./styleV2";
@@ -82,6 +82,9 @@ type Store = {
   deleteVersion: (assetId: string, version: number) => Promise<boolean>;
   /** Télécharge le fichier d'une version (la dernière par défaut) */
   downloadVersion: (assetId: string, version?: number) => Promise<void>;
+  /** Fenêtre « Publier » : noter qu'une vidéo a été publiée sur un réseau (lien facultatif), ou retirer cette note */
+  markPublished: (assetId: string, version: number, reseau: Reseau, lien: string | null) => Promise<boolean>;
+  removePublication: (id: string) => Promise<void>;
   updateMyName: (name: string) => Promise<void>;
 };
 
@@ -171,7 +174,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const ownOrg = m.data?.organization_id ?? (myRole === "client" ? orgList[0]?.id ?? null : null);
     setOrgs(orgList);
     setMyOrg(ownOrg);
-    const [p, b, v, ver, c, a, pr] = await Promise.all([
+    const [p, b, v, ver, c, a, pr, pub] = await Promise.all([
       supabase.from("profiles").select("id,full_name,created_at").order("created_at"),
       supabase.from("brands").select("id,name,organization_id").order("name"),
       supabase.from("videos").select("id,is_demo,brand_id,campaign,title,status,regen_state,archived_at,due_at,created_by,created_at,updated_at").order("updated_at", { ascending: false }),
@@ -179,6 +182,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       supabase.from("comments").select("id,video_id,version,parent_id,author_id,time_sec,x,y,body,resolved,created_at").order("created_at"),
       supabase.from("approvals").select("video_id,version,user_id"),
       supabase.from("projects").select("brand_id,name"),
+      // Suivi des publications : pas bloquant si la table n'est pas encore là
+      supabase.from("publications").select("id,video_id,version,reseau,lien,publie_par,created_at").order("created_at"),
     ]);
     const err = [p, b, v, ver, c, a].find((r) => r.error)?.error;
     if (err) {
@@ -199,6 +204,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     await signThumbs(versions.map((x) => x.thumb_path).filter(Boolean) as string[]);
 
     const approvals = (a.data ?? []) as ApprovalRow[];
+    const pubs = (pub.error ? [] : pub.data ?? []) as { id: string; video_id: string; version: number; reseau: Reseau; lien: string | null; publie_par: string | null; created_at: string }[];
     const userIds = userList.map((u) => u.id);
 
     const assetList: Asset[] = ((v.data ?? []) as VideoRow[]).map((row) => {
@@ -243,6 +249,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         createdAt: row.created_at,
         createdBy: row.created_by,
         dueAt: row.due_at,
+        publications: pubs.filter((x) => x.video_id === row.id).map((x): Publication => ({
+          id: x.id, reseau: x.reseau, lien: x.lien, version: x.version, by: x.publie_par, at: x.created_at,
+        })),
       };
     });
 
@@ -465,6 +474,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!(await run(supabase.from("approvals").upsert({ video_id: assetId, version, user_id: myId }, { onConflict: "video_id,version", ignoreDuplicates: true })))) return;
       await run(supabase.from("videos").update({ status: "approved" }).eq("id", assetId));
       await refresh();
+    },
+
+    markPublished: async (assetId, version, reseau, lien) => {
+      const ok = await run(supabase.from("publications").insert({ video_id: assetId, version, reseau, lien: lien?.trim() || null, publie_par: myId }));
+      if (ok) await refresh();
+      return ok;
+    },
+
+    removePublication: async (id) => {
+      if (await run(supabase.from("publications").delete().eq("id", id))) await refresh();
     },
 
     revokeApproval: async (assetId, version) => {

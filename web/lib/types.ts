@@ -78,7 +78,12 @@ export type Asset = {
   createdAt: string;
   createdBy: string | null;
   dueAt: string | null;
+  /** Publications marquées sur les réseaux (fenêtre « Publier ») */
+  publications: Publication[];
 };
+
+export type Reseau = "youtube" | "tiktok" | "instagram" | "linkedin";
+export type Publication = { id: string; reseau: Reseau; lien: string | null; version: number; by: string | null; at: string };
 
 export type Reply = { id: string; authorId: string; text: string; createdAt: string };
 
