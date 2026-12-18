@@ -107,3 +107,17 @@ def test_controle_indisponible_rendu_accepte(api, cfg):
     erreur = urllib.error.HTTPError(mistral.API, 503, "Unavailable", {}, io.BytesIO(b"{}"))
     api["reponses"] += [erreur, erreur]
     assert agents.controler(cfg, {"client_code": "default", "subs": []}, []) == {}
+
+
+@pytest.mark.parametrize("code, texte", [(402, "sans abonnement ni budget API"), (401, "clé MISTRAL_API_KEY refusée")])
+def test_acces_refuse_sans_nouvel_essai(monkeypatch, code, texte):
+    appels = []
+
+    def refus(req, timeout=None):
+        appels.append(1)
+        raise urllib.error.HTTPError(mistral.API, code, "refus", {}, io.BytesIO(b'{"message":"You need a subscription"}'))
+    monkeypatch.setattr(mistral.urllib.request, "urlopen", refus)
+    monkeypatch.setattr(mistral.time, "sleep", lambda s: None)
+    with pytest.raises(mistral.ErreurAcces, match=texte):
+        mistral.agent("cle", "mistral-medium-latest", "sys", "txt", {"type": "object"}, essais=3)
+    assert len(appels) == 1

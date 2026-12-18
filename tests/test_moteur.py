@@ -237,6 +237,45 @@ def test_regeneration_sans_commentaire_a_traiter(cfg, plateforme, faux, envois):
     assert db.tables["videos"][0]["regen_state"] == "done" and faux["robot"].appels == []
 
 
+def test_regeneration_quand_le_premier_sous_titrage_a_echoue(cfg, plateforme, faux, envois, capsys):
+    """Cas vu en production : l'IA a échoué au 1er sous-titrage (v1 restée « taken », job en échec), puis un relecteur
+    commente et clique « Régénérer ». Avant : rien ne se passait. Maintenant : sous-titrage complet avec les commentaires."""
+    db = plateforme
+    db.tables["video_versions"][0]["subtitle_state"] = "taken"
+    db.tables["videos"][0].update(status="changes", regen_state="pending")
+    db.tables["Jobs"] = [{"job_id": V1, "title": "Interview CGI", "client_code": "CGI", "status": "failed", "revision": 0,
+                          "platform_video_id": VIDEO, "platform_version_id": V1, "dispatched_at": "2026-12-16"}]
+    db.tables["comments"] = [{"id": "c-1", "video_id": VIDEO, "version": 1, "time_sec": 2.0, "body": "écrit le texte en rouge",
+                              "resolved": False, "parent_id": None},
+                             {"id": "c-2", "video_id": VIDEO, "version": 1, "body": "Ajoute une virgule après Bon",
+                              "resolved": False, "parent_id": None}]
+    assert Moteur(cfg, db).plateforme()["regenerations"] == 1
+    tache = faux["agents"]["sous_titrer"][-1]
+    assert tache["commentaires"] == "- (à 2.0 s) écrit le texte en rouge\n- (général) Ajoute une virgule après Bon"
+    assert "## Commentaires des relecteurs (à appliquer dans ces sous-titres)" in agents.texte_sous_titrage(tache)
+    v2 = [v for v in db.tables["video_versions"] if v["number"] == 2]
+    assert len(v2) == 1 and v2[0]["subtitle_state"] == "done"
+    assert all(c["resolved"] for c in db.tables["comments"])
+    assert db.tables["videos"][0]["regen_state"] == "done" and db.tables["videos"][0]["status"] == "requires_validation"
+    journal = capsys.readouterr().out
+    assert "aucun sous-titrage réussi" in journal and "relance du sous-titrage complet de la v1" in journal
+    assert "v2 publiée sur le site" in journal
+
+
+def test_journal_montre_l_etape_qui_bloque(cfg, plateforme, faux, envois, capsys):
+    db = plateforme
+
+    def refus(cfg, client, tache):
+        raise agents.mistral.ErreurAcces("compte Mistral sans abonnement ni budget API — HTTP 402")
+    faux["monkeypatch"].setattr(agents, "sous_titrer", refus)
+    Moteur(cfg, db).plateforme()
+    journal = capsys.readouterr().out
+    assert "vidéo 11111111 · transcription (Groq whisper) · OK" in journal
+    assert "agent sous-titrage (Mistral mistral-medium-latest) · ÉCHEC" in journal
+    assert "sans abonnement ni budget API" in journal
+    assert db.tables["pipeline_errors"][0]["step"] == "sous-titrage (agent)"
+
+
 def test_appliquer_le_style_tout_de_suite(cfg, plateforme, faux, envois):
     db = plateforme
     db.tables["video_versions"][0]["subtitle_state"] = "done"

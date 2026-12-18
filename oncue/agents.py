@@ -73,6 +73,8 @@ def texte_sous_titrage(tache):
          f"## Transcription mot|début|fin (secondes)\n" + re.sub(r"(\d+\.\d)\d", r"\1", str(tache.get("mots", ""))))
     if tache.get("subs_precedents"):
         t += "\n\n## Sous-titres précédents\n" + tache["subs_precedents"] + "\n\n## Commentaires de relecture\n" + tache.get("commentaires", "")
+    elif tache.get("commentaires"):    # régénération sans sous-titres de base : consignes à appliquer dès maintenant
+        t += ("\n\n## Commentaires des relecteurs (à appliquer dans ces sous-titres)\n" + tache["commentaires"])
     if tache.get("lecons"):
         t += "\n\n## Leçons apprises (erreurs passées à éviter)\n" + tache["lecons"]
     try:

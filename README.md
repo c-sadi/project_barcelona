@@ -46,10 +46,21 @@ résultat (quand les exports d'origine sont présents en local dans `n8n/origine
 
 ```bash
 cp .env.example .env      # puis remplir les clés (le fichier .env n'est jamais commité)
-python3 -m pip install pillow pytest
+python3 -m pip install -r requirements.txt
 python3 -m pytest -q tests
-python3 -m oncue tour     # nécessite ffmpeg
+python3 scripts/verifier_cles.py      # chaque clé : OK / ÉCHEC (aucune clé affichée)
+python3 -m oncue tour                 # nécessite ffmpeg
 ```
+
+### Où ça bloque ?
+
+- Chaque passage du moteur écrit une ligne horodatée par étape (terminal local et journal GitHub Actions) :
+  `[10:33:46] vidéo ab92377b · agent sous-titrage (Mistral …) · ÉCHEC en 1 s · …`
+- `python3 -m oncue suivi` (ou `--video ab92377b`) : historique d'une vidéo lu dans la base — versions, jobs du
+  robot, commentaires, erreurs — et un diagnostic. Lecture seule.
+- Pour que ce soit votre ordinateur (et non GitHub Actions) qui traite une vidéo : désactivez le workflow
+  « Oncue » (Actions → Oncue → … → Disable workflow), puis lancez `python3 -m oncue plateforme`.
+  Réactivez-le ensuite (Enable workflow).
 
 ## Secrets et variables GitHub Actions (Settings → Secrets and variables → Actions)
 

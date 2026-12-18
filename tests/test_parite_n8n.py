@@ -135,11 +135,16 @@ def _dossier_js(commentaires=COMMENTAIRES, jobs=JOBS, ctx=CTX):
                "Lire les jobs de la vidéo": jobs})[0]
 
 
+def _sans_raison(d):
+    """Le moteur ajoute la raison d'un dossier vide (pour le suivi) ; le reste doit être identique à n8n."""
+    return {k: v for k, v in d.items() if k not in ("raison", "raison_code")}
+
+
 def test_dossier_des_retours_identique():
     a = _dossier_js()
     assert Moteur.preparer_dossier(VIDEO, COMMENTAIRES, JOBS, CTX) == a
-    for c, j in (([], JOBS), (COMMENTAIRES, JOBS[1:2]), (COMMENTAIRES[:1], JOBS)):
-        assert Moteur.preparer_dossier(VIDEO, c, j, {}) == _dossier_js(c, j, {})
+    for c, j in (([], JOBS), (COMMENTAIRES, JOBS[1:2]), (COMMENTAIRES[:1], JOBS), (COMMENTAIRES, [])):
+        assert _sans_raison(Moteur.preparer_dossier(VIDEO, c, j, {})) == _dossier_js(c, j, {})
 
 
 def test_retouches_et_consignes_identiques():

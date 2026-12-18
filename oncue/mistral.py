@@ -17,6 +17,17 @@ class ErreurIA(RuntimeError):
     pass
 
 
+class ErreurAcces(ErreurIA):
+    """Clé refusée ou compte sans crédit : inutile de réessayer."""
+
+
+EXPLICATIONS = {
+    401: "clé MISTRAL_API_KEY refusée (vérifiez-la sur console.mistral.ai → API Keys)",
+    402: "compte Mistral sans abonnement ni budget API (console.mistral.ai → Billing : activer un plan)",
+    403: "accès refusé par Mistral pour ce modèle ou cette clé",
+}
+
+
 def _texte_reponse(rep):
     try:
         contenu = rep["choices"][0]["message"]["content"]
@@ -66,7 +77,7 @@ def requete(modele, systeme, texte, schema, temperature=0.2, max_jetons=8192, im
 def generer(cle, modele, systeme, texte, schema, temperature=0.2, max_jetons=8192, images=(), timeout=180):
     """Un appel : renvoie l'objet JSON produit par le modèle, conforme à `schema` (JSON Schema)."""
     if not cle:
-        raise ErreurIA("MISTRAL_API_KEY absente")
+        raise ErreurAcces("MISTRAL_API_KEY absente (fichier .env en local, secret GitHub en ligne)")
     corps = requete(modele, systeme, texte, schema, temperature, max_jetons, images)
     req = urllib.request.Request(API, data=json.dumps(corps).encode(), method="POST",
                                  headers={"Content-Type": "application/json", "Accept": "application/json",
@@ -75,7 +86,10 @@ def generer(cle, modele, systeme, texte, schema, temperature=0.2, max_jetons=819
         with urllib.request.urlopen(req, timeout=timeout) as r:
             rep = json.loads(r.read())
     except urllib.error.HTTPError as e:
-        raise ErreurIA(f"HTTP {e.code} : {e.read().decode('utf-8', 'replace')[:400]}") from None
+        detail = f"HTTP {e.code} : {e.read().decode('utf-8', 'replace')[:400]}"
+        if e.code in EXPLICATIONS:
+            raise ErreurAcces(f"{EXPLICATIONS[e.code]} — {detail}") from None
+        raise ErreurIA(detail) from None
     sortie = _extraire_json(_texte_reponse(rep))
     if not isinstance(sortie, dict):
         raise ErreurIA("la réponse n'est pas un objet JSON")
@@ -91,8 +105,11 @@ def agent(cle, modele, systeme, texte, schema, temperature=0.2, max_jetons=8192,
     for i in range(essais):
         try:
             return generer(cle, modele, systeme, texte, schema, temperature, max_jetons, images)
+        except ErreurAcces:
+            raise
         except (ErreurIA, ValueError, urllib.error.URLError, TimeoutError) as e:
             derniere = e
+            print(f"  essai {i + 1}/{essais} de l'IA ({modele}) raté : {e}", flush=True)
             if i < essais - 1:
                 time.sleep(attente_s)
     raise ErreurIA(f"agent en échec après {essais} essais : {derniere}")

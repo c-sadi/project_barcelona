@@ -5,6 +5,7 @@
   synchro                     synchro des styles plateforme ⇄ robot (« Synchro des styles »)
   tour                        synchro puis plateforme (passage programmé de GitHub Actions)
   alertes                     envoie seulement les e-mails d'alerte en file
+  suivi [--video ID]          historique d'une vidéo (versions, jobs, commentaires, erreurs) : où ça bloque ?
 
 Chaque commande se termine par l'envoi des e-mails d'alerte en file (public.alertes_courriel).
 
@@ -15,7 +16,7 @@ import os
 import sys
 import traceback
 
-from . import styles
+from . import styles, suivi
 from .config import RACINE, Config
 from .moteur import Moteur
 
@@ -42,12 +43,17 @@ def main(argv=None):
     sous.add_parser("synchro")
     sous.add_parser("tour")
     sous.add_parser("alertes")
+    s = sous.add_parser("suivi")
+    s.add_argument("--video", default=None, help="identifiant de la vidéo (les 8 premiers caractères suffisent)")
+    s.add_argument("--nombre", type=int, default=5, help="sans --video : nombre de vidéos récentes")
     args = p.parse_args(argv)
 
     charger_env()
     cfg = Config.depuis_env()
     cfg.verifier()
     moteur = Moteur(cfg)
+    if args.commande == "suivi":
+        return suivi.afficher(moteur.db, args.video, args.nombre)
     try:
         if args.commande == "plateforme":
             print("Plateforme :", moteur.plateforme())

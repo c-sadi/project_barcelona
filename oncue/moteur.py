@@ -18,6 +18,7 @@ import time
 from datetime import datetime, timezone
 
 from . import agents, courriels, robot, styles
+from .journal import Chrono, etape
 from .supa import ErreurSupabase, Supabase, telecharger
 from .textes import corriger_sous_titres, js_fixe, json_js
 
@@ -73,6 +74,7 @@ class Moteur:
     def signaler(self, video_id, step, message, link="", source="robot", workflow="Devpost-Workflow"):
         """« Signaler l'échec à Oncue » : journal des erreurs (pipeline_errors). La base crée l'alerte de la cloche
         et met l'e-mail en file (public.alertes_courriel) ; envoyer_alertes() l'expédie."""
+        etape(video_id, step, message, "ERREUR enregistrée (cloche du site)")
         try:
             self.db.inserer("pipeline_errors", {"video_id": video_id or None, "source": source, "workflow": workflow,
                                                 "step": step, "message": str(message)[:1000], "link": link or ""})
@@ -121,6 +123,9 @@ class Moteur:
                 self.db.modifier("rerender_requests", {"id": eq(demande["id"])}, {"state": "failed"})
                 self.signaler(demande["video_id"], "relance", f"{type(e).__name__} : {e}", self.cfg.url_lancement,
                               source="moteur")
+        etape(None, "tour de la plateforme", f"{len(self.db.lire('video_versions', {'subtitle_state': 'eq.pending'}, colonnes='id'))} "
+              f"version(s) à sous-titrer, {len(self.db.lire('videos', {'regen_state': 'eq.pending'}, colonnes='id'))} "
+              "vidéo(s) à régénérer")
         vues = set()
         for _ in range(maximum):
             attente = self.db.lire("video_versions", {"subtitle_state": "eq.pending"}, limite=maximum + len(vues),
@@ -130,7 +135,8 @@ class Moteur:
                 break
             vues.add(v["id"])
             if not self._fichier_envoye(v):
-                print(f"Version {v['id']} : fichier pas encore envoyé, elle sera traitée au prochain passage")
+                etape(v["video_id"], "fichier de la vidéo pas encore envoyé", "elle sera traitée au prochain passage",
+                      "ATTENTE")
                 continue
             self.traiter_version(v)
             faits["versions"] += 1
@@ -155,7 +161,14 @@ class Moteur:
         # Réserver la version (sans doublon si deux passages tournent en même temps).
         if not self.db.modifier("video_versions", {"id": eq(version["id"]), "subtitle_state": "eq.pending"},
                                 {"subtitle_state": "taken"}):
+            etape(version["video_id"], f"v{version.get('number')} déjà prise par un autre passage", etat="IGNORÉE")
             return
+        etape(version["video_id"], f"v{version.get('number')} réservée pour le sous-titrage")
+        self.sous_titrer_version(version)
+
+    def sous_titrer_version(self, version, commentaires=""):
+        """Sous-titrage complet d'une version envoyée (transcription → agent → rendu → contrôle → nouvelle version).
+        `commentaires` : consignes des relecteurs à appliquer dès ce sous-titrage (régénération sans sous-titres de base)."""
         video = self.db.premier("videos", {"id": eq(version["video_id"])}) or {}
         try:
             marque = self.db.premier("brands", {"id": eq(video.get("brand_id"))}) or {}
@@ -176,10 +189,12 @@ class Moteur:
             else:
                 choix = self.marque_inconnue(src, video, clients)
                 if not choix:
+                    etape(src["video_id"], "marque sans style", "en attente du choix de l'équipe (e-mail)", "PAUSE")
+                    self._liberer_regeneration(src["video_id"])
                     return
                 code, email = choix
         except Exception as e:      # la version reste « taken » : le bouton « Relancer » de la cloche la remet en file
-            print("Préparation impossible :", e)
+            self._liberer_regeneration(version["video_id"])
             self.signaler(version["video_id"], "préparation", f"{type(e).__name__} : {e}", self.cfg.url_lancement,
                           source="moteur")
             return
@@ -188,7 +203,8 @@ class Moteur:
                "etape": None, "video_url": src["video_url"], "platform_video_id": src["video_id"],
                "platform_version_id": src["file_id"], "subs": None, "style_json": None}
         self.db.inserer("Jobs", job, conflit="job_id")     # « Relancer » retraite la même version
-        self._executer(job, lambda video_local: self._sous_titrer(job, video_local))
+        etape(src["video_id"], "job créé", f"client {code}" + (" · avec les commentaires des relecteurs" if commentaires else ""))
+        self._executer(job, lambda video_local: self._sous_titrer(job, video_local, commentaires))
 
     def marque_inconnue(self, src, video, clients):
         """Marque sans style : l'équipe choisit via le lien reçu par e-mail (remplace le formulaire Gmail de n8n :
@@ -214,24 +230,30 @@ class Moteur:
     def _executer(self, job, travail):
         """Télécharge la vidéo d'origine puis enchaîne les phases ; transforme blocage et plantage en échec signalé."""
         self.phase = "téléchargement"
+        vid = job.get("platform_video_id")
         try:
             dossier = self._dossier(job["job_id"])
-            video_local = telecharger(job["video_url"], dossier / "video.mp4")
+            with Chrono(vid, "téléchargement de la vidéo"):
+                video_local = telecharger(job["video_url"], dossier / "video.mp4")
             travail(video_local)
         except robot.DelaiDepasse as e:
+            etape(vid, self.phase, str(e), "BLOQUÉ")
             self.delai(job, e)
         except Exception as e:
-            print(f"Échec du job {job['job_id']} :", e)
+            etape(vid, self.phase or "robot", f"{type(e).__name__} : {e}", "ÉCHEC")
             self.echec_robot({"status": "error", "phase": self.phase or "robot", "job_id": job["job_id"],
                               "attempt": "1", "title": job.get("title"), "errors": f"{type(e).__name__} : {e}",
                               "run_url": self.cfg.url_lancement})
 
-    def _sous_titrer(self, job, video_local):
+    def _sous_titrer(self, job, video_local, commentaires=""):
+        vid = job.get("platform_video_id")
         self.phase = "transcription"
         self._maj_job(job["job_id"], etape="transcription")
-        retour = robot.lancer(self.cfg, "transcription", video_local, video_local.parent / "out", job["title"],
-                              job["client_code"], job["job_id"], 0, 1)
+        with Chrono(vid, "transcription (Groq whisper)"):
+            retour = robot.lancer(self.cfg, "transcription", video_local, video_local.parent / "out", job["title"],
+                                  job["client_code"], job["job_id"], 0, 1)
         if retour["status"] != "success":
+            etape(vid, "transcription", retour.get("errors"), "ÉCHEC")
             return self.echec_robot(retour)
         self._maj_job(job["job_id"], etape="transcription-ok")
         etat = self._job(job["job_id"])
@@ -240,11 +262,13 @@ class Moteur:
         # « Lire le client » (code exact, insensible à la casse) ; repli sur le style par défaut.
         client = (self.db.premier("Clients", {"code": f"ilike.{job['client_code']}"})
                   or self.db.premier("Clients", {"code": "eq.default"}) or {})
-        tache = self.preparer_tache(retour, etat, client)
+        tache = {**self.preparer_tache(retour, etat, client), "commentaires": commentaires}
         ctx = self._contexte(etat.get("platform_video_id"), tache["client_code"])
         tache = self.compiler_lecons(tache, self._lecons("sous-titrage", tache["client_code"], 10 ** 9), ctx)
         self.phase = "sous-titrage (agent)"
-        sortie = agents.sous_titrer(self.cfg, client, tache)
+        with Chrono(vid, f"agent sous-titrage (Mistral {self.cfg.modele_sous_titrage})"):
+            sortie = agents.sous_titrer(self.cfg, client, tache)
+        etape(vid, "sous-titres écrits", f"{len(sortie.get('subs') or [])} sous-titre(s)")
         try:
             corriger_sous_titres(sortie.get("subs"))                 # « Corriger la typographie »
         except Exception:
@@ -289,10 +313,13 @@ class Moteur:
     # ======================================================================= rendu + contrôle qualité
     def rendre_et_controler(self, job, video_local, subs, style, tentative):
         self.phase = "render"
+        vid = job.get("platform_video_id")
         self._maj_job(job["job_id"], etape="render-1" if tentative == 1 else "render-2")
-        retour = robot.lancer(self.cfg, "render", video_local, video_local.parent / f"rendu-{tentative}", job.get("title"),
-                              job.get("client_code"), job["job_id"], job.get("revision") or 0, tentative, subs, style)
+        with Chrono(vid, f"rendu ffmpeg (tentative {tentative})"):
+            retour = robot.lancer(self.cfg, "render", video_local, video_local.parent / f"rendu-{tentative}", job.get("title"),
+                                  job.get("client_code"), job["job_id"], job.get("revision") or 0, tentative, subs, style)
         if retour["status"] != "success":
+            etape(vid, "rendu", retour.get("errors"), "ÉCHEC")
             return self.echec_robot(retour)
         self._maj_job(job["job_id"], etape="render-ok")
         etat = self._job(job["job_id"])
@@ -300,8 +327,10 @@ class Moteur:
             return None
         self.phase = "contrôle qualité"
         lecons = self._lecons("controle", retour.get("client_code"), 1500)
-        sortie = agents.controler(self.cfg, retour, retour.get("captures") or [], lecons)
+        with Chrono(vid, f"agent contrôle qualité (Mistral {self.cfg.modele_controle})"):
+            sortie = agents.controler(self.cfg, retour, retour.get("captures") or [], lecons)
         decision, essai = sortie.get("decision"), int(retour.get("attempt") or 1)
+        etape(vid, "décision du contrôle", decision or "contrôle indisponible : rendu accepté")
         if decision == "refaire" and essai < 2:                     # « À refaire (1 reprise) »
             problemes = [p for p in (sortie.get("problemes") or []) if p]
             if problemes:                                           # « Retenir les erreurs du contrôle »
@@ -329,7 +358,8 @@ class Moteur:
         n = max([int(v.get("number") or 0) for v in versions] + [0]) + 1
         orig = next((v for v in versions if v["id"] == job.get("platform_version_id")), versions[0] if versions else {})
         chemin = f"{video_id}/v{n}-sous-titree-{int(time.time() * 1000)}.mp4"
-        self.db.deposer("videos", chemin, retour["mp4"], "video/mp4")
+        with Chrono(video_id, f"envoi de la v{n} sous-titrée"):
+            self.db.deposer("videos", chemin, retour["mp4"], "video/mp4")
         self.db.inserer("video_versions", {"video_id": video_id, "number": n, "storage_path": chemin,
                                            "duration": orig.get("duration"), "width": orig.get("width"),
                                            "height": orig.get("height"), "note": "Sous-titrée automatiquement",
@@ -337,7 +367,11 @@ class Moteur:
         self.db.modifier("comments", {"video_id": eq(video_id), "version": f"lt.{n}", "resolved": "is.false"},
                          {"resolved": True})
         self.db.modifier("videos", {"id": eq(video_id)}, {"status": "requires_validation", "regen_state": "done"})
-        courriels.video_prete(self.cfg, retour, job, n, orig.get("duration"))
+        etape(video_id, f"v{n} publiée sur le site", "statut « requiert validation »", "TERMINÉ")
+        try:
+            courriels.video_prete(self.cfg, retour, job, n, orig.get("duration"))
+        except Exception as e:                       # la vidéo est publiée : un e-mail raté ne doit pas tout annuler
+            etape(video_id, "e-mail « vidéo prête » non envoyé", f"{type(e).__name__} : {e}", "AVERTISSEMENT")
         return n
 
     # ======================================================================= échecs
@@ -346,7 +380,10 @@ class Moteur:
         if etat.get("etape") == "echec-delai":                      # « Déjà alerté ? »
             return None
         self._maj_job(retour["job_id"], status="failed")
-        courriels.rendu_en_echec(self.cfg, retour, etat)
+        try:
+            courriels.rendu_en_echec(self.cfg, retour, etat)
+        except Exception as e:
+            etape(etat.get("platform_video_id"), "e-mail d'échec non envoyé", f"{type(e).__name__} : {e}", "AVERTISSEMENT")
         etape = "contrôle qualité (rendu refusé)" if retour.get("status") == "success" else (retour.get("phase") or "robot")
         self.signaler(etat.get("platform_video_id"), etape,
                       retour.get("errors") or "Le robot a signalé un échec sans détail", retour.get("run_url") or "")
@@ -364,7 +401,9 @@ class Moteur:
     # ======================================================================= régénération après commentaires
     def traiter_retours(self, video):
         if not self.db.modifier("videos", {"id": eq(video["id"]), "regen_state": "eq.pending"}, {"regen_state": "taken"}):
+            etape(video["id"], "régénération déjà prise par un autre passage", etat="IGNORÉE")
             return
+        etape(video["id"], "régénération demandée (commentaires)", etat="début")
         self.phase = "retours"
         try:
             commentaires = self.db.lire("comments", {"video_id": eq(video["id"])})
@@ -372,10 +411,18 @@ class Moteur:
             ctx = self._contexte(video["id"], None)
             d = self.preparer_dossier(video, commentaires, jobs, ctx)
             if d.get("rien"):                                       # « Libérer la régénération (dossier vide) »
+                etape(video["id"], "rien à régénérer", d.get("raison", ""), "ARRÊT")
+                if d.get("raison_code") == "sans_base":
+                    return self.regenerer_sans_base(video, commentaires)
                 return self._liberer_regeneration(video["id"])
+            etape(video["id"], "dossier prêt", f"{len(d['carte'])} commentaire(s) à appliquer sur les sous-titres du job "
+                                             f"{d['job'].get('job_id')}")
             self.phase = "retours (agent)"
-            sortie = agents.repondre_commentaires(self.cfg, d["prompt"])
+            with Chrono(video["id"], f"agent retours (Mistral {self.cfg.modele_retours})"):
+                sortie = agents.repondre_commentaires(self.cfg, d["prompt"])
             lignes, change, nouveaux, job_id = self.appliquer_retouches(d, sortie)
+            etape(video["id"], "retouches de l'IA", f"{len(sortie.get('retouches') or [])} retouche(s), "
+                                                   f"{'sous-titres modifiés' if change else 'aucun sous-titre modifié'}")
             self.db.inserer("comments", [{k: l[k] for k in ("video_id", "version", "parent_id", "body")} for l in lignes])
             try:
                 consignes = self.consignes_apprises(d, sortie)
@@ -384,6 +431,7 @@ class Moteur:
             except ErreurSupabase as e:
                 print("Consignes non retenues :", e)
             if not change:                                          # « Libérer la régénération (sans retouche) »
+                etape(video["id"], "pas de nouvelle version", "l'IA a seulement répondu aux commentaires", "ARRÊT")
                 return self._liberer_regeneration(video["id"])
             orig = self.db.premier("video_versions", {"id": eq(d["job"]["platform_version_id"])})
             job = {"job_id": job_id, "drive_file_id": None, "title": d["job"].get("title"),
@@ -394,12 +442,32 @@ class Moteur:
                    "style_json": d["job"].get("style_json")}
             self.db.inserer("Jobs", job)
         except Exception as e:
-            print("Retours impossibles :", e)
             self._liberer_regeneration(video["id"])
             self.signaler(video["id"], self.phase or "retours", f"{type(e).__name__} : {e}", self.cfg.url_lancement,
                           source="moteur")
             return
         self._executer(job, lambda video_local: self.rendre_et_controler(job, video_local, nouveaux, job["style_json"], 1))
+
+    def regenerer_sans_base(self, video, commentaires):
+        """Régénération demandée alors qu'aucun sous-titrage n'a abouti : on relance le sous-titrage complet de la
+        dernière version envoyée, en donnant les commentaires à l'agent pour qu'il les applique tout de suite."""
+        versions = self.db.lire("video_versions", {"video_id": eq(video["id"])}, ordre="number.desc")
+        envoyee = next((v for v in versions if v.get("subtitle_state") != "done"), None)
+        repondus = {c["parent_id"] for c in commentaires if c.get("parent_id")}
+        ouverts = [c for c in commentaires if c.get("id") and not c.get("parent_id") and not c.get("resolved")
+                   and c["id"] not in repondus]
+        if not envoyee or not ouverts:
+            etape(video["id"], "pas de version envoyée ni de commentaire ouvert", etat="ARRÊT")
+            return self._liberer_regeneration(video["id"])
+        consignes = "\n".join(("- (général) " if c.get("time_sec") is None else f"- (à {js_fixe(float(c['time_sec']), 1)} s) ")
+                               + str(c.get("body"))[:400] for c in ouverts)
+        etape(video["id"], f"relance du sous-titrage complet de la v{envoyee.get('number')}",
+              f"{len(ouverts)} commentaire(s) donnés à l'agent")
+        self.db.modifier("video_versions", {"id": eq(envoyee["id"])}, {"subtitle_state": "taken"})
+        self.sous_titrer_version(envoyee, consignes)
+        etat = self.db.premier("videos", {"id": eq(video["id"])}) or {}
+        if etat.get("regen_state") == "taken":
+            self._liberer_regeneration(video["id"])
 
     @staticmethod
     def preparer_dossier(video, tous, jobs, ctx):
@@ -410,7 +478,8 @@ class Moteur:
         glo = [g for g in (ctx.get("glossaire") or []) if g and g.get("ecrire")]
         memo = [l for l in (ctx.get("lecons") or []) if isinstance(l, str) and l.strip()]
         if not jobs:
-            return rien
+            return {**rien, "raison_code": "sans_base",
+                    "raison": "aucun sous-titrage réussi pour cette vidéo (la 1re génération a échoué ou n'est pas finie)"}
         jobs.sort(key=lambda j: str(j.get("dispatched_at") or j.get("created_at") or ""), reverse=True)
         job = jobs[0]
         derniere = max([int(c.get("version") or 0) for c in tous] + [0])
@@ -418,13 +487,13 @@ class Moteur:
         a_traiter = [c for c in tous if not c.get("parent_id") and not c.get("resolved")
                      and int(c.get("version") or 0) == derniere and c["id"] not in repondus]
         if not a_traiter:
-            return rien
+            return {**rien, "raison": f"aucun commentaire nouveau sur la dernière version (v{derniere})"}
         try:
             subs = json.loads(job["subs"])
         except ValueError:
-            return rien
+            return {**rien, "raison": "sous-titres du dernier job illisibles"}
         if not isinstance(subs, list) or not subs:
-            return rien
+            return {**rien, "raison": "sous-titres du dernier job vides"}
 
         def ligne(i, s):
             t = f"#{i} {js_fixe(s.get('start'), 1)}-{js_fixe(s.get('end'), 1)} " + str(s.get("text")).replace("\n", " / ")
