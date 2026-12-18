@@ -187,3 +187,15 @@ def test_controle_sans_images_avec_groq(api, cfg, tmp_path):
     agents.controler(cfg, {"client_code": "default", "subs": "[]"}, [str(img)])
     message = api["requetes"][0]["corps"]["messages"][1]["content"]
     assert isinstance(message, str) and "Aucune capture n'est jointe" in message
+
+
+def test_sans_reglage_groq_si_pas_de_cle_mistral(monkeypatch):
+    from oncue.config import Config
+    for nom in ("IA_FOURNISSEUR", "MISTRAL_API_KEY", "IA_MODELE_SOUS_TITRAGE", "MISTRAL_MODELE_SOUS_TITRAGE"):
+        monkeypatch.delenv(nom, raising=False)
+    monkeypatch.setenv("GROQ_API_KEY", "cle-groq")
+    assert Config.depuis_env().ia_fournisseur == "groq"
+    monkeypatch.setenv("MISTRAL_API_KEY", "cle-mistral")
+    assert Config.depuis_env().ia_fournisseur == "mistral"
+    monkeypatch.setenv("IA_FOURNISSEUR", "groq")
+    assert Config.depuis_env().ia_fournisseur == "groq"

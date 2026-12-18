@@ -49,8 +49,9 @@ class Config:
     def depuis_env(cls):
         serveur, depot, run = _env("GITHUB_SERVER_URL", "https://github.com"), _env("GITHUB_REPOSITORY"), _env("GITHUB_RUN_ID")
         equipe = _env("ONCUE_EMAIL_EQUIPE")
-        # IA des 3 agents : « mistral » (défaut) ou « groq ». Gemini est exclu.
-        fournisseur = _env("IA_FOURNISSEUR", "mistral").lower()
+        # IA des 3 agents : « mistral » ou « groq » (Gemini est exclu). Sans réglage : Mistral s'il a une clé,
+        # sinon Groq (même clé que la transcription).
+        fournisseur = _env("IA_FOURNISSEUR", "mistral" if _env("MISTRAL_API_KEY") else "groq").lower()
         if fournisseur not in ("mistral", "groq"):
             raise RuntimeError(f"IA_FOURNISSEUR inconnu : {fournisseur} (choisir mistral ou groq)")
         groq = fournisseur == "groq"
