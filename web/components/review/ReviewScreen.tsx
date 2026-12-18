@@ -346,16 +346,16 @@ export function ReviewScreen({ asset }: { asset: Asset }) {
           )}
         </Dropdown>
 
-        <div className="min-w-0 flex-1 lg:flex-none">
-          <h1 className="truncate text-[15px] font-bold text-ink">{asset.title}</h1>
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-[15px] font-bold text-ink" title={asset.title}>{asset.title}</h1>
           <p className="truncate text-xs text-ink-muted">
             {crumbs.join(" › ")}
             {version < asset.versions.length && <span className="ml-2 font-semibold text-[#cc4b2c]">Version antérieure</span>}
           </p>
         </div>
-        <StatusBadge status={asset.status} running={asset.running} className="ml-1" />
+        <StatusBadge status={asset.status} running={asset.running} className="ml-1 shrink-0" />
 
-        <div className="flex w-full flex-wrap items-center justify-end gap-2 lg:ml-auto lg:w-auto lg:flex-nowrap lg:gap-3">
+        <div className="flex w-full flex-wrap items-center justify-end gap-2 lg:ml-auto lg:w-auto lg:shrink-0 lg:flex-nowrap lg:gap-3">
           {iApproved && asset.approvedBy[0] && <span className="hidden md:flex"><AvatarStack ids={asset.approvedBy.slice(0, 1)} size={28} /></span>}
           <span className="hidden text-xs font-medium tabular-nums text-ink-muted md:inline">
             {iApproved ? (approverName ? `Approuvée par ${approverName}` : "1/1 validation") : "0/1 validation"}
