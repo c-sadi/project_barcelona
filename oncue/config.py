@@ -5,6 +5,7 @@ from pathlib import Path
 
 RACINE = Path(__file__).resolve().parent.parent
 MODELE_MISTRAL = "mistral-medium-latest"
+MODELE_GROQ = "openai/gpt-oss-120b"     # modèle « production » de Groq, sorties JSON structurées, sans images
 
 
 def _env(nom, defaut=""):
@@ -15,7 +16,8 @@ def _env(nom, defaut=""):
 class Config:
     supabase_url: str
     supabase_cle: str
-    mistral_cle: str
+    ia_fournisseur: str
+    ia_cle: str
     modele_sous_titrage: str
     modele_controle: str
     modele_retours: str
@@ -30,19 +32,44 @@ class Config:
     delai_phase_s: int
     url_lancement: str
     dossier_travail: Path
+    ia_max_jetons: int = 0
+    ia_images: bool = True      # le contrôle qualité reçoit 2 captures (le modèle doit savoir lire des images)
+
+    @property
+    def ia(self):
+        from .ia import Acces
+        return Acces(self.ia_fournisseur, self.ia_cle, self.ia_max_jetons)
+
+    @property
+    def ia_nom(self):
+        from .ia import FOURNISSEURS
+        return FOURNISSEURS[self.ia_fournisseur]["nom"]
 
     @classmethod
     def depuis_env(cls):
         serveur, depot, run = _env("GITHUB_SERVER_URL", "https://github.com"), _env("GITHUB_REPOSITORY"), _env("GITHUB_RUN_ID")
         equipe = _env("ONCUE_EMAIL_EQUIPE")
+        # IA des 3 agents : « mistral » (défaut) ou « groq ». Gemini est exclu.
+        fournisseur = _env("IA_FOURNISSEUR", "mistral").lower()
+        if fournisseur not in ("mistral", "groq"):
+            raise RuntimeError(f"IA_FOURNISSEUR inconnu : {fournisseur} (choisir mistral ou groq)")
+        groq = fournisseur == "groq"
+
+        def modele(agent):
+            return (_env(f"IA_MODELE_{agent}") or ("" if groq else _env(f"MISTRAL_MODELE_{agent}"))
+                    or (MODELE_GROQ if groq else MODELE_MISTRAL))
         return cls(
             supabase_url=_env("SUPABASE_URL").rstrip("/"),
             supabase_cle=_env("SUPABASE_SERVICE_KEY") or _env("SUPABASE_KEY"),
-            # Mistral remplace Gemini. Modèles stables uniquement ; le contrôle qualité lit des images.
-            mistral_cle=_env("MISTRAL_API_KEY"),
-            modele_sous_titrage=_env("MISTRAL_MODELE_SOUS_TITRAGE", MODELE_MISTRAL),
-            modele_controle=_env("MISTRAL_MODELE_CONTROLE", MODELE_MISTRAL),
-            modele_retours=_env("MISTRAL_MODELE_RETOURS", MODELE_MISTRAL),
+            ia_fournisseur=fournisseur,
+            ia_cle=_env("GROQ_API_KEY" if groq else "MISTRAL_API_KEY"),
+            modele_sous_titrage=modele("SOUS_TITRAGE"),
+            modele_controle=modele("CONTROLE"),
+            modele_retours=modele("RETOURS"),
+            # Offre gratuite de Groq : peu de jetons par minute, on plafonne la réponse.
+            ia_max_jetons=int(_env("IA_MAX_JETONS", "6000" if groq else "0")),
+            # gpt-oss ne lit pas d'images : contrôle qualité sur le texte seul, sauf IA_IMAGES=oui (modèle de vision).
+            ia_images=_env("IA_IMAGES", "non" if groq else "oui").lower() in ("oui", "1", "true", "yes"),
             site_url=_env("ONCUE_SITE_URL").rstrip("/"),
             email_equipe=equipe,
             email_secours=_env("ONCUE_EMAIL_SECOURS", equipe),

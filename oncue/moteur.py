@@ -266,7 +266,7 @@ class Moteur:
         ctx = self._contexte(etat.get("platform_video_id"), tache["client_code"])
         tache = self.compiler_lecons(tache, self._lecons("sous-titrage", tache["client_code"], 10 ** 9), ctx)
         self.phase = "sous-titrage (agent)"
-        with Chrono(vid, f"agent sous-titrage (Mistral {self.cfg.modele_sous_titrage})"):
+        with Chrono(vid, f"agent sous-titrage ({self.cfg.ia_nom} {self.cfg.modele_sous_titrage})"):
             sortie = agents.sous_titrer(self.cfg, client, tache)
         etape(vid, "sous-titres écrits", f"{len(sortie.get('subs') or [])} sous-titre(s)")
         try:
@@ -327,7 +327,7 @@ class Moteur:
             return None
         self.phase = "contrôle qualité"
         lecons = self._lecons("controle", retour.get("client_code"), 1500)
-        with Chrono(vid, f"agent contrôle qualité (Mistral {self.cfg.modele_controle})"):
+        with Chrono(vid, f"agent contrôle qualité ({self.cfg.ia_nom} {self.cfg.modele_controle})"):
             sortie = agents.controler(self.cfg, retour, retour.get("captures") or [], lecons)
         decision, essai = sortie.get("decision"), int(retour.get("attempt") or 1)
         etape(vid, "décision du contrôle", decision or "contrôle indisponible : rendu accepté")
@@ -418,7 +418,7 @@ class Moteur:
             etape(video["id"], "dossier prêt", f"{len(d['carte'])} commentaire(s) à appliquer sur les sous-titres du job "
                                              f"{d['job'].get('job_id')}")
             self.phase = "retours (agent)"
-            with Chrono(video["id"], f"agent retours (Mistral {self.cfg.modele_retours})"):
+            with Chrono(video["id"], f"agent retours ({self.cfg.ia_nom} {self.cfg.modele_retours})"):
                 sortie = agents.repondre_commentaires(self.cfg, d["prompt"])
             lignes, change, nouveaux, job_id = self.appliquer_retouches(d, sortie)
             etape(video["id"], "retouches de l'IA", f"{len(sortie.get('retouches') or [])} retouche(s), "

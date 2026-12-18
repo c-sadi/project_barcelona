@@ -266,7 +266,7 @@ def test_journal_montre_l_etape_qui_bloque(cfg, plateforme, faux, envois, capsys
     db = plateforme
 
     def refus(cfg, client, tache):
-        raise agents.mistral.ErreurAcces("compte Mistral sans abonnement ni budget API — HTTP 402")
+        raise agents.ia.ErreurAcces("compte Mistral sans abonnement ni budget API — HTTP 402")
     faux["monkeypatch"].setattr(agents, "sous_titrer", refus)
     Moteur(cfg, db).plateforme()
     journal = capsys.readouterr().out

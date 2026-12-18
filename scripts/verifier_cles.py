@@ -4,7 +4,7 @@ Usage, depuis la racine du projet, environnement virtuel activé :
     python scripts/verifier_cles.py
 
 Chaque service reçoit un tout petit appel : lecture d'une marque (Supabase), liste des modèles (Groq),
-une phrase en JSON (Mistral), connexion sans envoi (Gmail). Rien n'est modifié dans la base.
+une phrase en JSON (IA choisie : Mistral ou Groq), connexion sans envoi (Gmail). Rien n'est modifié dans la base.
 """
 import json
 import shutil
@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from oncue import mistral  # noqa: E402
+from oncue import ia  # noqa: E402
 from oncue.__main__ import charger_env  # noqa: E402
 from oncue.config import Config  # noqa: E402
 from oncue.supa import Supabase  # noqa: E402
@@ -61,11 +61,14 @@ def groq():
     return "clé acceptée, whisper-large-v3 disponible"
 
 
-def ia_mistral(cfg):
+def ia_agents(cfg):
     schema = {"type": "object", "properties": {"message": {"type": "string"}}, "required": ["message"]}
-    sortie = mistral.generer(cfg.mistral_cle, cfg.modele_sous_titrage, "Réponds uniquement en JSON.",
-                             "Dis bonjour en une phrase courte.", schema, max_jetons=200, timeout=60)
-    return f"modèle {cfg.modele_sous_titrage} : « {sortie['message'][:60]} »"
+    vus = []
+    for modele in dict.fromkeys((cfg.modele_sous_titrage, cfg.modele_controle, cfg.modele_retours)):
+        sortie = ia.generer(cfg.ia, modele, "Réponds uniquement en JSON.", "Dis bonjour en une phrase courte.",
+                            schema, max_jetons=300, timeout=60)
+        vus.append(f"{modele} : « {sortie['message'][:50]} »")
+    return " ; ".join(vus)
 
 
 def gmail(cfg):
@@ -93,7 +96,8 @@ def main():
     print("Vérification des clés de .env :")
     verifier("Supabase (SUPABASE_SERVICE_KEY)", lambda: supabase(cfg))
     verifier("Groq, transcription (GROQ_API_KEY)", groq)
-    verifier("Mistral, agents IA (MISTRAL_API_KEY)", lambda: ia_mistral(cfg))
+    verifier(f"{cfg.ia_nom}, agents IA (IA_FOURNISSEUR={cfg.ia_fournisseur}, {cfg.ia.infos['variable']})",
+             lambda: ia_agents(cfg))
     verifier("Gmail, e-mails d'alerte (SMTP_USER / SMTP_PASSWORD)", lambda: gmail(cfg))
     verifier("ffmpeg, rendu vidéo en local", ffmpeg)
     print("Tout est prêt." if all(resultats) else "Corrigez les lignes en ÉCHEC dans .env, puis relancez.")
