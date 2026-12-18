@@ -26,6 +26,7 @@ import {
   Play,
   Repeat,
   RotateCcw,
+  Send,
   Share2,
   Trash2,
   ImageIcon,
@@ -47,6 +48,7 @@ import { useStore } from "@/lib/store";
 import type { Asset, Comment } from "@/lib/types";
 import { aspectRatio, cn, FPS, timeAgo, timecode } from "@/lib/utils";
 import { CommentsPanel, type CommentsPanelHandle, ReplyBox } from "./CommentsPanel";
+import { PublishModal } from "./PublishModal";
 import { ShareModal } from "./ShareModal";
 import { ActivityPanel, InfoPanel, VersionsPanel } from "./SidePanels";
 import { Timeline } from "./Timeline";
@@ -115,6 +117,7 @@ export function ReviewScreen({ asset }: { asset: Asset }) {
   const [sentId, setSentId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const panelRef = useRef<CommentsPanelHandle>(null);
 
@@ -394,6 +397,17 @@ export function ReviewScreen({ asset }: { asset: Asset }) {
               className="flex h-9 items-center gap-2 rounded-lg border border-line-strong px-3 text-[13px] font-semibold text-ink hover:bg-surface-3 sm:px-3.5"
             >
               <Archive className="h-4 w-4" /> <span className="hidden xl:inline">Archiver</span>
+            </button>
+          )}
+
+          {/* Publier : vidéo approuvée → réseaux sociaux (téléchargement, texte copié, page d'envoi du réseau) */}
+          {can("download") && asset.status === "approved" && (
+            <button
+              onClick={() => setPublishOpen(true)}
+              title="Publier la vidéo approuvée sur YouTube, TikTok, Instagram ou LinkedIn"
+              className="flex h-9 items-center gap-2 rounded-lg bg-[#9a7cf0] px-3 text-[13px] font-bold text-white hover:brightness-110 sm:px-4"
+            >
+              <Send className="h-4 w-4" /> <span className="hidden sm:inline">Publier</span>
             </button>
           )}
 
@@ -745,6 +759,7 @@ export function ReviewScreen({ asset }: { asset: Asset }) {
 
       {helpOpen && <ShortcutHelp onClose={() => setHelpOpen(false)} />}
       <ShareModal open={shareOpen} onClose={() => setShareOpen(false)} asset={asset} version={version} />
+      <PublishModal open={publishOpen} onClose={() => setPublishOpen(false)} asset={asset} version={version} />
     </div>
   );
 }
