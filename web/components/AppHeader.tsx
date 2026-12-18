@@ -35,7 +35,7 @@ export function AppHeader() {
         <Logo kind="mark" className="h-[22px] sm:hidden" />
         <Logo className="hidden h-[20px] sm:block" />
       </Link>
-      <span className="mx-3 hidden h-4 w-px bg-white/25 sm:block" />
+      {role === "oncue" && <span className="mx-3 hidden h-4 w-px bg-white/25 sm:block" />}
       <AgencyName className="hidden sm:block" />
 
       {/* Navigation centrale (grand écran) */}
@@ -114,16 +114,13 @@ export function AppHeader() {
 }
 
 /**
- * Nom de l'agence à côté du logo (Capt Production, Peech Studio…).
- * Oncue voit toutes les agences et peut en choisir une ; les autres rôles voient seulement la leur.
+ * Choix de l'agence à côté du logo, réservé à l'équipe Oncue (elle voit toutes les agences).
+ * Les autres rôles n'ont qu'une agence : rien n'est affiché.
  */
 function AgencyName({ className }: { className?: string }) {
   const { role, orgs, orgId, orgName, setAgency } = useStore();
   const pill = "flex h-8 max-w-[220px] items-center gap-1.5 rounded-full border border-chrome-line bg-chrome-deep px-3 text-[12.5px] font-semibold text-white/85";
-  if (role !== "oncue") {
-    if (!orgName) return null;
-    return <span className={cn(pill, "cursor-default", className)}><span className="truncate">{orgName}</span></span>;
-  }
+  if (role !== "oncue") return null;
   return (
     <Dropdown
       className={className}
