@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 RACINE = Path(__file__).resolve().parent.parent
+MODELE_MISTRAL = "mistral-medium-latest"
 
 
 def _env(nom, defaut=""):
@@ -14,7 +15,7 @@ def _env(nom, defaut=""):
 class Config:
     supabase_url: str
     supabase_cle: str
-    gemini_cle: str
+    mistral_cle: str
     modele_sous_titrage: str
     modele_controle: str
     modele_retours: str
@@ -37,10 +38,11 @@ class Config:
         return cls(
             supabase_url=_env("SUPABASE_URL").rstrip("/"),
             supabase_cle=_env("SUPABASE_SERVICE_KEY") or _env("SUPABASE_KEY"),
-            gemini_cle=_env("GEMINI_API_KEY") or _env("GOOGLE_API_KEY"),
-            modele_sous_titrage=_env("GEMINI_MODELE_SOUS_TITRAGE", "models/gemini-3.5-flash"),
-            modele_controle=_env("GEMINI_MODELE_CONTROLE", "models/gemini-3.5-flash"),
-            modele_retours=_env("GEMINI_MODELE_RETOURS", "models/gemini-3.5-flash"),
+            # Mistral remplace Gemini. Modèles stables uniquement ; le contrôle qualité lit des images.
+            mistral_cle=_env("MISTRAL_API_KEY"),
+            modele_sous_titrage=_env("MISTRAL_MODELE_SOUS_TITRAGE", MODELE_MISTRAL),
+            modele_controle=_env("MISTRAL_MODELE_CONTROLE", MODELE_MISTRAL),
+            modele_retours=_env("MISTRAL_MODELE_RETOURS", MODELE_MISTRAL),
             site_url=_env("ONCUE_SITE_URL").rstrip("/"),
             email_equipe=equipe,
             email_secours=_env("ONCUE_EMAIL_SECOURS", equipe),

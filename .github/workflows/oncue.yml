@@ -40,7 +40,10 @@ jobs:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+      MISTRAL_MODELE_SOUS_TITRAGE: ${{ vars.MISTRAL_MODELE_SOUS_TITRAGE }}
+      MISTRAL_MODELE_CONTROLE: ${{ vars.MISTRAL_MODELE_CONTROLE }}
+      MISTRAL_MODELE_RETOURS: ${{ vars.MISTRAL_MODELE_RETOURS }}
       SMTP_HOST: ${{ vars.SMTP_HOST }}
       SMTP_PORT: ${{ vars.SMTP_PORT }}
       SMTP_USER: ${{ secrets.SMTP_USER }}

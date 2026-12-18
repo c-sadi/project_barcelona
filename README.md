@@ -9,7 +9,7 @@ Site Oncue (web/, Vercel) ──import / Régénérer / Relancer / style──�
         ▲                                                                  │
         │ versions sous-titrées, notifications, e-mails                    ▼
 Supabase (supabase/migrations) ◀──────────── GitHub Actions « Oncue » : python -m oncue
-                                               ├─ agents Gemini (sous-titrage, contrôle qualité, retours)
+                                               ├─ agents Mistral (sous-titrage, contrôle qualité, retours)
                                                └─ scripts/process.py + render.py (Groq Whisper + gpt-oss-120b, FFmpeg)
 ```
 
@@ -53,7 +53,7 @@ python3 -m oncue tour     # nécessite ffmpeg
 
 ## Secrets et variables GitHub Actions (Settings → Secrets and variables → Actions)
 
-- Secrets : `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `SMTP_USER`, `SMTP_PASSWORD`.
+- Secrets : `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `GROQ_API_KEY`, `MISTRAL_API_KEY`, `SMTP_USER`, `SMTP_PASSWORD`.
 - Variables : `ONCUE_SITE_URL`, `ONCUE_EMAIL_EQUIPE`, `ONCUE_EMAIL_SECOURS`, `EMAIL_FROM`, `SMTP_HOST`, `SMTP_PORT`,
   `ONCUE_DELAI_PHASE_MINUTES` (facultatives sauf les deux premières).
 

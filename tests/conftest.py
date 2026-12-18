@@ -94,9 +94,9 @@ class FausseBase:
 
 @pytest.fixture
 def cfg(tmp_path):
-    return Config(supabase_url="https://exemple.test", supabase_cle="cle-test", gemini_cle="cle-test",
-                  modele_sous_titrage="models/gemini-3.5-flash", modele_controle="models/gemini-3.5-flash",
-                  modele_retours="models/gemini-3.5-flash", site_url="https://oncue.test",
+    return Config(supabase_url="https://exemple.test", supabase_cle="cle-test", mistral_cle="cle-test",
+                  modele_sous_titrage="mistral-medium-latest", modele_controle="mistral-medium-latest",
+                  modele_retours="mistral-medium-latest", site_url="https://oncue.test",
                   email_equipe="equipe@oncue.test", email_secours="secours@oncue.test", smtp_hote="", smtp_port=465,
                   smtp_utilisateur="", smtp_mot_de_passe="", email_expediteur="", delai_phase_s=300,
                   url_lancement="https://github.com/c-sadi/project_barcelona/actions/runs/1", dossier_travail=tmp_path)

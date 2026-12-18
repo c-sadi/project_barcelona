@@ -1,4 +1,4 @@
-"""Les trois agents Gemini (sous-titrage, contrôle qualité, retours).
+"""Les trois agents IA, sur Mistral (sous-titrage, contrôle qualité, retours).
 
 Prompts système et schémas de sortie : repris mot pour mot des workflows d'origine (oncue/prompts/).
 Les fonctions ci-dessous reproduisent les expressions n8n qui composaient les messages.
@@ -8,7 +8,7 @@ import math
 import re
 from pathlib import Path
 
-from . import gemini
+from . import mistral
 from .textes import js_fixe, js_ou, json_js
 
 DOSSIER = Path(__file__).resolve().parent / "prompts"
@@ -88,9 +88,9 @@ def texte_sous_titrage(tache):
 
 def sous_titrer(cfg, client, tache):
     """Agent sous-titrage : temperature 0.2, maxOutputTokens 10000, 3 essais espacés de 3 s."""
-    return gemini.agent(cfg.gemini_cle, cfg.modele_sous_titrage, systeme_sous_titrage(client, tache["client_code"]),
-                        texte_sous_titrage(tache), SCHEMAS["sous_titrage"], temperature=0.2, max_jetons=10000,
-                        essais=3, attente_s=3)
+    return mistral.agent(cfg.mistral_cle, cfg.modele_sous_titrage, systeme_sous_titrage(client, tache["client_code"]),
+                         texte_sous_titrage(tache), SCHEMAS["sous_titrage"], temperature=0.2, max_jetons=10000,
+                         essais=3, attente_s=3)
 
 
 # --------------------------------------------------------------------------- agent contrôle qualité
@@ -154,10 +154,10 @@ def systeme_controle(client_code):
 def controler(cfg, retour, captures, lecons=""):
     """Agent contrôle qualité : 2 essais ; en cas d'erreur, la sortie est vide (le rendu passe, comme dans n8n)."""
     try:
-        return gemini.agent(cfg.gemini_cle, cfg.modele_controle, systeme_controle(retour.get("client_code")),
-                            texte_controle(retour, lecons), SCHEMAS["controle"], temperature=0.2, max_jetons=8192,
-                            images=garder_2_captures(captures), essais=2, attente_s=3)
-    except gemini.ErreurGemini as e:
+        return mistral.agent(cfg.mistral_cle, cfg.modele_controle, systeme_controle(retour.get("client_code")),
+                             texte_controle(retour, lecons), SCHEMAS["controle"], temperature=0.2, max_jetons=8192,
+                             images=garder_2_captures(captures), essais=2, attente_s=3)
+    except mistral.ErreurIA as e:
         print("Contrôle qualité indisponible, rendu accepté :", e)
         return {}
 
@@ -165,5 +165,5 @@ def controler(cfg, retour, captures, lecons=""):
 # --------------------------------------------------------------------------- agent retours
 def repondre_commentaires(cfg, prompt):
     """Agent retours : temperature 0.2, maxOutputTokens 8192, 3 essais espacés de 3 s."""
-    return gemini.agent(cfg.gemini_cle, cfg.modele_retours, _modele("retours_systeme.txt"), prompt,
-                        SCHEMAS["retours"], temperature=0.2, max_jetons=8192, essais=3, attente_s=3)
+    return mistral.agent(cfg.mistral_cle, cfg.modele_retours, _modele("retours_systeme.txt"), prompt,
+                         SCHEMAS["retours"], temperature=0.2, max_jetons=8192, essais=3, attente_s=3)

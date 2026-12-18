@@ -214,4 +214,22 @@ begin
   update public.video_versions set subtitle_state = 'done' where video_id = (select video from ids) and number = 1;
 end $$;
 
+-- Messages des alertes : Mistral, clé absente, transcription (cas réels vus sur la base en ligne)
+do $$ begin
+  assert (select reason from private.explain_failure('robot', 'sous-titrage (agent)',
+          'ErreurIA : agent en échec après 3 essais : MISTRAL_API_KEY absente')) like 'Une clé d''accès%',
+    'ÉCHEC : clé absente mal expliquée';
+  assert (select reason from private.explain_failure('robot', 'transcription',
+          'CalledProcessError : curl https://api.groq.com/openai/v1/audio/transcriptions -F model=whisper-large-v3 | curl: (22) The requested URL returned error: 401')) like 'Une clé d''accès%',
+    'ÉCHEC : clé Groq refusée mal expliquée';
+  assert (select reason from private.explain_failure('robot', 'transcription',
+          'CalledProcessError : curl -F model=whisper-large-v3 returned non-zero exit status 22')) like 'La transcription%',
+    'ÉCHEC : erreur de transcription prise pour une erreur de l''IA';
+  assert (select reason from private.explain_failure('robot', 'sous-titrage (agent)',
+          'ErreurIA : agent en échec après 3 essais : réponse vide')) like 'L''IA (Mistral)%',
+    'ÉCHEC : erreur de l''IA mal expliquée';
+  assert not exists (select 1 from pg_proc where proname = 'explain_failure' and prosrc ilike '%gemini%'),
+    'ÉCHEC : Gemini encore cité dans les alertes';
+end $$;
+
 select 'Tests de la bascule : OK';
