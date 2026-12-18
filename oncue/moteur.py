@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from . import agents, courriels, robot, styles
 from .journal import Chrono, etape
 from .supa import ErreurSupabase, Supabase, telecharger
-from .textes import corriger_sous_titres, js_fixe, json_js
+from .textes import corriger_sous_titres, fusion_style, js_fixe, json_js, resume_style
 
 UUID = re.compile(r"^[0-9a-f-]{36}$", re.I)
 REPONSE_PAR_DEFAUT = "Bien reçu. Ce commentaire n’a pas pu être traité automatiquement : un relecteur humain doit le regarder."
@@ -273,7 +273,9 @@ class Moteur:
             corriger_sous_titres(sortie.get("subs"))                 # « Corriger la typographie »
         except Exception:
             pass
-        style = {**(json.loads(tache["style"] or "{}")), **(sortie.get("style") or {})}
+        style = fusion_style(json.loads(tache["style"] or "{}"), sortie.get("style"))
+        if sortie.get("style"):
+            etape(vid, "style demandé appliqué", json.dumps(sortie["style"], ensure_ascii=False))
         return self.rendre_et_controler(etat, video_local, json_js(sortie["subs"]), json_js(style), 1)
 
     @staticmethod
@@ -345,7 +347,7 @@ class Moteur:
                     subs2 = json_js(corriger_sous_titres(json.loads(retour["subs"])))
                 except (ValueError, TypeError):
                     subs2 = retour["subs"]
-            style2 = json_js({**(json.loads(retour.get("style") or "{}")), **(sortie.get("style") or {})})
+            style2 = json_js(fusion_style(json.loads(retour.get("style") or "{}"), sortie.get("style")))
             return self.rendre_et_controler(etat, video_local, subs2, style2, essai + 1)
         return self.publier(retour, etat)                           # « Validé » (ou contrôle indisponible)
 
@@ -418,9 +420,15 @@ class Moteur:
             etape(video["id"], "dossier prêt", f"{len(d['carte'])} commentaire(s) à appliquer sur les sous-titres du job "
                                              f"{d['job'].get('job_id')}")
             self.phase = "retours (agent)"
+            style_avant = json.loads(d["job"].get("style_json") or "{}")
+            prompt = d["prompt"] + "\n\n## Style actuel (clés exactes, à modifier dans style si demandé)\n" + resume_style(style_avant)
             with Chrono(video["id"], f"agent retours ({self.cfg.ia_nom} {self.cfg.modele_retours})"):
-                sortie = agents.repondre_commentaires(self.cfg, d["prompt"])
+                sortie = agents.repondre_commentaires(self.cfg, prompt)
             lignes, change, nouveaux, job_id = self.appliquer_retouches(d, sortie)
+            style_apres = fusion_style(style_avant, sortie.get("style"))
+            if style_apres != style_avant:                          # « texte en rouge », « plus gros »…
+                etape(video["id"], "style demandé appliqué", json.dumps(sortie["style"], ensure_ascii=False))
+                change = True
             etape(video["id"], "retouches de l'IA", f"{len(sortie.get('retouches') or [])} retouche(s), "
                                                    f"{'sous-titres modifiés' if change else 'aucun sous-titre modifié'}")
             self.db.inserer("comments", [{k: l[k] for k in ("video_id", "version", "parent_id", "body")} for l in lignes])
@@ -439,7 +447,7 @@ class Moteur:
                    "revision": int(d["job"].get("revision") or 0) + 1, "dispatched_at": maintenant(), "etape": "render-1",
                    "video_url": self.db.signer("videos", orig["storage_path"]), "platform_video_id": d["video_id"],
                    "platform_version_id": d["job"]["platform_version_id"], "subs": nouveaux,
-                   "style_json": d["job"].get("style_json")}
+                   "style_json": json_js(style_apres) if style_apres != style_avant else d["job"].get("style_json")}
             self.db.inserer("Jobs", job)
         except Exception as e:
             self._liberer_regeneration(video["id"])

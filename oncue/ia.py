@@ -138,12 +138,18 @@ def generer(acces, modele, systeme, texte, schema, temperature=0.2, max_jetons=8
             except ValueError:
                 attente = 0
             raise ErreurIA(detail, attente) from None
-    sortie = _extraire_json(_texte_reponse(rep))
+    texte_rep = _texte_reponse(rep)
+    sortie = _extraire_json(texte_rep)
     if not isinstance(sortie, dict):
         raise ErreurIA("la réponse n'est pas un objet JSON")
-    for champ in schema.get("required", []):
+    requis = schema.get("required", [])
+    if any(c not in sortie for c in requis) and len(sortie) == 1:   # réponse emballée : {"reponse": {...}}
+        dedans = next(iter(sortie.values()))
+        if isinstance(dedans, dict) and all(c in dedans for c in requis):
+            sortie = dedans
+    for champ in requis:
         if champ not in sortie:
-            raise ErreurIA(f"champ obligatoire absent : {champ}")
+            raise ErreurIA(f"champ obligatoire absent : {champ} (début de la réponse : {texte_rep[:200]!r})")
     return sortie
 
 

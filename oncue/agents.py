@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 
 from . import ia
-from .textes import js_fixe, js_ou, json_js
+from .textes import js_fixe, js_ou, json_js, resume_style
 
 DOSSIER = Path(__file__).resolve().parent / "prompts"
 SCHEMAS = json.loads((DOSSIER / "schemas.json").read_text(encoding="utf-8"))
@@ -31,6 +31,14 @@ def _sous(d, *cles):
 
 def _joindre(valeur):
     return ", ".join(str(x) for x in valeur) if isinstance(valeur, list) else str(valeur)
+
+
+# Ajout à nos consignes (absent des workflows d'origine) : un commentaire peut demander un changement d'apparence.
+CONSIGNE_STYLE = ("Si un commentaire demande un changement d'apparence (couleur du texte ou des mots-clés, police, taille, "
+                  "casse, position, ombre), mets-le dans style en reprenant EXACTEMENT les clés du « Style actuel » "
+                  "(ex. « texte en rouge » → {\"couleurs\": {\"texte\": \"#FF0000\"}} ; « plus gros » → "
+                  "{\"police\": {\"taille_px\": …}}), couleurs en #RRGGBB. Ne mets que ce qui change ; sinon style = {}. "
+                  "Réponds aussi à ce commentaire (ce qui change).")
 
 
 # --------------------------------------------------------------------------- agent sous-titrage
@@ -75,6 +83,9 @@ def texte_sous_titrage(tache):
         t += "\n\n## Sous-titres précédents\n" + tache["subs_precedents"] + "\n\n## Commentaires de relecture\n" + tache.get("commentaires", "")
     elif tache.get("commentaires"):    # régénération sans sous-titres de base : consignes à appliquer dès maintenant
         t += ("\n\n## Commentaires des relecteurs (à appliquer dans ces sous-titres)\n" + tache["commentaires"])
+    if tache.get("commentaires"):
+        t += ("\n\n## Style actuel (clés exactes, pour un changement d'apparence demandé)\n" + resume_style(tache.get("style"))
+              + "\n" + CONSIGNE_STYLE)
     if tache.get("lecons"):
         t += "\n\n## Leçons apprises (erreurs passées à éviter)\n" + tache["lecons"]
     try:
@@ -171,5 +182,5 @@ def controler(cfg, retour, captures, lecons=""):
 # --------------------------------------------------------------------------- agent retours
 def repondre_commentaires(cfg, prompt):
     """Agent retours : temperature 0.2, maxOutputTokens 8192, 3 essais espacés de 3 s."""
-    return ia.agent(cfg.ia, cfg.modele_retours, _modele("retours_systeme.txt"), prompt,
+    return ia.agent(cfg.ia, cfg.modele_retours, _modele("retours_systeme.txt") + "\n10. Style : " + CONSIGNE_STYLE, prompt,
                          SCHEMAS["retours"], temperature=0.2, max_jetons=8192, essais=3, attente_s=3)

@@ -106,3 +106,37 @@ def corriger_sous_titres(subs):
 
 def echapper_html(s):
     return str("" if s is None else s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+# --------------------------------------------------------------------------- style demandé dans un commentaire
+def fusion_style(base, ajout):
+    """Applique les changements de style proposés par l'IA (ex. {"couleurs": {"texte": "#FF0000"}}) sans perdre
+    le reste du style : fusion en profondeur (avant, la rubrique entière était remplacée)."""
+    sortie = dict(base) if isinstance(base, dict) else {}
+    if not isinstance(ajout, dict):
+        return sortie
+    for cle, val in ajout.items():
+        if isinstance(val, dict) and isinstance(sortie.get(cle), dict):
+            sortie[cle] = fusion_style(sortie[cle], val)
+        else:
+            sortie[cle] = val
+    return sortie
+
+
+def resume_style(style):
+    """Les réglages qu'un relecteur demande souvent de changer, avec leurs clés exactes (pour l'IA)."""
+    if isinstance(style, str):
+        try:
+            style = json.loads(style or "{}")
+        except ValueError:
+            style = {}
+    if not isinstance(style, dict):
+        return "{}"
+    garder = {"couleurs": None, "police": ("famille", "taille_px", "casse", "graisse"),
+              "ombre": ("active", "couleur"), "mise_en_page": ("centre_bloc_y_px", "alignement", "lignes_max")}
+    resume = {}
+    for rubrique, cles in garder.items():
+        v = style.get(rubrique)
+        if isinstance(v, dict):
+            resume[rubrique] = {k: x for k, x in v.items() if cles is None or k in cles}
+    return json.dumps(resume, ensure_ascii=False)

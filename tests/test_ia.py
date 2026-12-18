@@ -103,7 +103,8 @@ def test_agents_branches_sur_l_ia_choisie(api, cfg):
     c = api["requetes"][0]
     assert c["entetes"]["Authorization"] == "Bearer " + cfg.ia_cle
     assert c["corps"]["model"] == cfg.modele_retours
-    assert c["corps"]["messages"][0]["content"] == agents._modele("retours_systeme.txt")
+    assert c["corps"]["messages"][0]["content"].startswith(agents._modele("retours_systeme.txt"))
+    assert "« texte en rouge »" in c["corps"]["messages"][0]["content"]
 
 
 def test_controle_indisponible_rendu_accepte(api, cfg):
@@ -199,3 +200,8 @@ def test_sans_reglage_groq_si_pas_de_cle_mistral(monkeypatch):
     assert Config.depuis_env().ia_fournisseur == "mistral"
     monkeypatch.setenv("IA_FOURNISSEUR", "groq")
     assert Config.depuis_env().ia_fournisseur == "groq"
+
+
+def test_reponse_emballee(api):
+    api["reponses"].append(reponse('{"reponse": {"subs": [3]}}'))
+    assert ia.generer(MISTRAL, "m", "S", "T", SCHEMA) == {"subs": [3]}

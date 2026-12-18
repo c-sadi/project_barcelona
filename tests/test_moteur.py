@@ -276,6 +276,32 @@ def test_journal_montre_l_etape_qui_bloque(cfg, plateforme, faux, envois, capsys
     assert db.tables["pipeline_errors"][0]["step"] == "sous-titrage (agent)"
 
 
+def test_commentaire_de_style_texte_en_rouge(cfg, plateforme, faux, envois):
+    """« écrit le texte en rouge » : l'agent retours renvoie un style, la nouvelle version est rendue avec, sans
+    perdre le reste du style."""
+    db = plateforme
+    db.tables["video_versions"][0]["subtitle_state"] = "done"
+    db.tables["videos"][0].update(status="changes", regen_state="pending")
+    style = {"client": "CGI", "couleurs": {"texte": "#FFFFFF", "mot_cle_accent": "#E31937"}, "police": {"taille_px": 64}}
+    db.tables["Jobs"] = [{"job_id": V1, "title": "Interview CGI", "client_code": "CGI", "status": "review", "revision": 0,
+                          "platform_video_id": VIDEO, "platform_version_id": V1, "dispatched_at": "2026-12-16",
+                          "subs": json.dumps(SUBS), "style_json": json.dumps(style)}]
+    db.tables["comments"] = [{"id": "c-1", "video_id": VIDEO, "version": 1, "body": "écrit le texte en rouge",
+                              "resolved": False, "parent_id": None}]
+    vu = {}
+
+    def repondre(cfg, prompt):
+        vu["prompt"] = prompt
+        return {"reponses": [{"id": "c1", "reponse": "Texte passé en rouge."}], "retouches": [],
+                "style": {"couleurs": {"texte": "#FF0000"}}}
+    faux["monkeypatch"].setattr(agents, "repondre_commentaires", repondre)
+    Moteur(cfg, db).plateforme()
+    assert '## Style actuel' in vu["prompt"] and '"texte": "#FFFFFF"' in vu["prompt"]
+    rendu = json.loads(faux["robot"].appels[-1]["style"])
+    assert rendu["couleurs"] == {"texte": "#FF0000", "mot_cle_accent": "#E31937"} and rendu["police"] == {"taille_px": 64}
+    assert max(v["number"] for v in db.tables["video_versions"]) == 2
+
+
 def test_appliquer_le_style_tout_de_suite(cfg, plateforme, faux, envois):
     db = plateforme
     db.tables["video_versions"][0]["subtitle_state"] = "done"
