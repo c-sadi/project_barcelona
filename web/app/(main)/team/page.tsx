@@ -294,7 +294,7 @@ function InviteForm({ orgId, orgName, brands, invitesAllowed, seatsFull, onDone 
         </div>
       )}
       <p className="mt-3 text-[11.5px] text-ink-faint">
-        La personne crée son compte sur la page de connexion (« Vous avez reçu une invitation ? ») avec cette adresse : son rôle et ses accès sont appliqués automatiquement.
+        La personne crée son compte sur la page de connexion (« Vous avez reçu une invitation ? ») avec cette adresse : son rôle et ses accès sont appliqués automatiquement. Si elle a déjà un compte (écran « Accès en attente »), son accès est donné tout de suite : elle n'a qu'à recharger la page.
       </p>
     </form>
   );

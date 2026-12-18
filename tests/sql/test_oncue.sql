@@ -232,4 +232,28 @@ do $$ begin
     'ÉCHEC : Gemini encore cité dans les alertes';
 end $$;
 
+-- Invitation d'une personne déjà inscrite sans rôle (« Accès en attente ») : accès donné tout de suite
+do $$
+declare uid uuid := gen_random_uuid(); org uuid := (select organization_id from public.memberships
+                                                   where user_id = (select founder from ids));
+        ws uuid[] := (select array_agg(id order by name) from (select id, name from public.brands
+                                                           where organization_id = org limit 2) b);
+begin
+  insert into auth.users (id, email) values (uid, 'Deja.Inscrite@exemple.test');
+  assert not exists (select 1 from public.memberships where user_id = uid), 'ÉCHEC : rôle avant invitation';
+  insert into public.invitations (email, role, organization_id, brand_ids)
+  values ('deja.inscrite@exemple.test', 'monteur', org, ws);
+  assert (select role from public.memberships where user_id = uid) = 'monteur', 'ÉCHEC : rôle non donné au compte existant';
+  assert (select count(*) from public.workspace_assignments where user_id = uid) = 2, 'ÉCHEC : workspaces non donnés';
+  assert (select accepted_at from public.invitations where email = 'deja.inscrite@exemple.test') is not null,
+    'ÉCHEC : invitation restée en attente';
+  -- une adresse sans compte reste une invitation en attente (appliquée à l'inscription, comme avant)
+  insert into public.invitations (email, role, organization_id, brand_ids) values ('pas.encore@exemple.test', 'founder', org, '{}');
+  assert (select accepted_at from public.invitations where email = 'pas.encore@exemple.test') is null,
+    'ÉCHEC : invitation sans compte acceptée trop tôt';
+  insert into auth.users (id, email) values (gen_random_uuid(), 'pas.encore@exemple.test');
+  assert (select m.role from public.memberships m join auth.users u on u.id = m.user_id
+          where u.email = 'pas.encore@exemple.test') = 'founder', 'ÉCHEC : invitation non appliquée à l''inscription';
+end $$;
+
 select 'Tests de la bascule : OK';
