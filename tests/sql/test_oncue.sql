@@ -182,4 +182,11 @@ begin
   assert has_schema_privilege('service_role', 'private', 'usage'), 'ÉCHEC : schéma private fermé à la clé secrète';
 end $$;
 
+-- Statuts des vidéos : uniquement ceux que le site sait afficher (web/lib/data.ts, STATUS_META)
+do $$ begin
+  assert not exists (select 1 from public.videos
+                      where status not in ('requires_validation', 'needs_review', 'changes', 'approved', 'failed')),
+    'ÉCHEC : statut de vidéo inconnu du site';
+end $$;
+
 select 'Tests de la bascule : OK';

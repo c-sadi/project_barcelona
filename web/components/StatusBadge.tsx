@@ -7,8 +7,13 @@ import type { Status } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Dropdown, MenuLabel } from "./Dropdown";
 
+/** Statut inconnu (ex. « to_subtitle » des anciennes vidéos) : affiché « À sous-titrer » au lieu de planter. */
+function statusMeta(status: string) {
+  return STATUS_META[status as Status] ?? STATUS_META.needs_review;
+}
+
 export function StatusBadge({ status, running, className, size = "md" }: { status: Status; running?: boolean; className?: string; size?: "sm" | "md" }) {
-  const m = running ? RUNNING_META : STATUS_META[status];
+  const m = running ? RUNNING_META : statusMeta(status);
   return (
     <span
       className={cn("inline-flex items-center gap-1.5 whitespace-nowrap rounded-md font-semibold", size === "sm" ? "px-1.5 py-0.5 text-[11px]" : "px-2 py-1 text-xs", className)}
@@ -22,7 +27,7 @@ export function StatusBadge({ status, running, className, size = "md" }: { statu
 
 export function StatusMenu({ assetId, status, running, align = "right" }: { assetId: string; status: Status; running?: boolean; align?: "left" | "right" }) {
   const { setStatus, toast, can } = useStore();
-  const m = running ? RUNNING_META : STATUS_META[status];
+  const m = running ? RUNNING_META : statusMeta(status);
   // Rôle en lecture seule (client) : simple étiquette, sans menu
   if (!can("setStatus")) return <StatusBadge status={status} running={running} />;
   return (

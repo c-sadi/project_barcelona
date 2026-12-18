@@ -33,11 +33,12 @@ begin
     from ancien.brands a
   on conflict (id) do nothing;
 
-  -- Vidéos (statut inconnu de la nouvelle structure → « À relire »)
+  -- Vidéos : statuts connus du site gardés ; anciens statuts (« to_subtitle », « in_progress »…) → needs_review,
+  -- affiché « À sous-titrer » par le site (qui plante sur un statut qu'il ne connaît pas)
   insert into public.videos (id, brand_id, campaign, title, status, aspect, due_at, regen_state,
                              created_by, created_at, updated_at)
   select v.id, v.brand_id, v.campaign, v.title,
-         case when v.status in ('to_subtitle', 'in_progress', 'requires_validation', 'needs_review', 'changes', 'approved')
+         case when v.status in ('requires_validation', 'needs_review', 'changes', 'approved', 'failed')
               then v.status else 'needs_review' end,
          v.aspect, v.due_at, v.regen_state, v.created_by, v.created_at, v.updated_at
     from ancien.videos v
