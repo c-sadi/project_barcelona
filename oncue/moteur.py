@@ -425,12 +425,12 @@ class Moteur:
             with Chrono(video["id"], f"agent retours ({self.cfg.ia_nom} {self.cfg.modele_retours})"):
                 sortie = agents.repondre_commentaires(self.cfg, prompt)
             lignes, change, nouveaux, job_id = self.appliquer_retouches(d, sortie)
+            etape(video["id"], "retouches de l'IA", f"{len(sortie.get('retouches') or [])} retouche(s), "
+                                                   f"{'sous-titres modifiés' if change else 'aucun sous-titre modifié'}")
             style_apres = fusion_style(style_avant, sortie.get("style"))
             if style_apres != style_avant:                          # « texte en rouge », « plus gros »…
                 etape(video["id"], "style demandé appliqué", json.dumps(sortie["style"], ensure_ascii=False))
                 change = True
-            etape(video["id"], "retouches de l'IA", f"{len(sortie.get('retouches') or [])} retouche(s), "
-                                                   f"{'sous-titres modifiés' if change else 'aucun sous-titre modifié'}")
             self.db.inserer("comments", [{k: l[k] for k in ("video_id", "version", "parent_id", "body")} for l in lignes])
             try:
                 consignes = self.consignes_apprises(d, sortie)
