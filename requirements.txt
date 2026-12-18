@@ -1,0 +1,13 @@
+# Bibliothèques Python du robot et du moteur (dossiers oncue/ et scripts/).
+# Installation, dans l'environnement virtuel activé :  pip install -r requirements.txt
+# Le reste du code n'utilise que la bibliothèque standard de Python (3.11 ou plus).
+# À installer à part, hors Python : ffmpeg (rendu des vidéos), voir README.md.
+
+# Images : captures de la vidéo, mesure du texte des sous-titres
+pillow>=10
+
+# Tests (python -m pytest)
+pytest>=8
+
+# Facultatif, lourd : transcription de secours sur l'ordinateur quand Groq ne répond pas (scripts/pipeline.py)
+# faster-whisper>=1.0
