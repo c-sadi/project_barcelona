@@ -189,4 +189,29 @@ do $$ begin
     'ÉCHEC : statut de vidéo inconnu du site';
 end $$;
 
+-- Relance automatique : un travail en attente depuis plus de 90 s (et moins de 30 min) reprévient le site
+do $$
+declare avant int;
+begin
+  assert exists (select 1 from cron.job where jobname = 'oncue-relance-moteur'), 'ÉCHEC : tâche de relance absente';
+  update public.rerender_requests set state = 'done' where state = 'pending';
+  update public.alertes_courriel set envoye_at = now() where envoye_at is null;
+  update public.videos set regen_state = 'done' where regen_state = 'pending';
+  update public.video_versions set subtitle_state = 'pending', created_at = now() - interval '5 minutes'
+   where video_id = (select video from ids) and number = 1;
+  select count(*) into avant from net.appels where body ->> 'evenement' = 'relance_auto';
+  perform private.relancer_moteur_si_oublie();
+  assert (select count(*) from net.appels where body ->> 'evenement' = 'relance_auto') = avant + 1,
+    'ÉCHEC : travail oublié non relancé';
+  -- Trop récent (le moteur est sans doute en train de démarrer) : rien
+  update public.video_versions set created_at = now() where video_id = (select video from ids) and number = 1;
+  perform private.relancer_moteur_si_oublie();
+  -- Trop ancien (échoue sans fin) : rien, la surveillance a déjà alerté
+  update public.video_versions set created_at = now() - interval '2 hours' where video_id = (select video from ids) and number = 1;
+  perform private.relancer_moteur_si_oublie();
+  assert (select count(*) from net.appels where body ->> 'evenement' = 'relance_auto') = avant + 1,
+    'ÉCHEC : relance hors de la fenêtre 90 s – 30 min';
+  update public.video_versions set subtitle_state = 'done' where video_id = (select video from ids) and number = 1;
+end $$;
+
 select 'Tests de la bascule : OK';
