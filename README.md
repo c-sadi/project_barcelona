@@ -1,72 +1,73 @@
 # project_barcelona — Oncue
 
-Plateforme de révision vidéo **Oncue** et robot de sous-titrage automatique. Tout tourne sur nos comptes :
-Supabase `gzjhgraaonrutvbgjjbc`, GitHub Actions de ce dépôt, Vercel. **Pas de n8n** : ses 4 workflows sont
-réécrits en Python dans `oncue/`, avec le même comportement.
+**Oncue** est une plateforme de révision vidéo avec un robot de sous-titrage automatique.
+On importe une vidéo, le robot la sous-titre. L'équipe commente, le robot corrige, puis la vidéo est validée et publiée.
+
+## Comment ça marche
 
 ```
-Site Oncue (web/, Vercel) ──import / Régénérer / Relancer / style──▶ API GitHub (workflow_dispatch)
-        ▲                                                                  │
-        │ versions sous-titrées, notifications, e-mails                    ▼
-Supabase (supabase/migrations) ◀──────────── GitHub Actions « Oncue » : python -m oncue
-                                               ├─ agents Mistral (sous-titrage, contrôle qualité, retours)
-                                               └─ scripts/process.py + render.py (Groq Whisper + gpt-oss-120b, FFmpeg)
+Site Oncue (Vercel) ──import / Régénérer / style──▶ GitHub Actions « Oncue » (python -m oncue)
+        ▲                                                   │
+        │   versions sous-titrées, notifications, e-mails   │  transcription, agents IA, rendu vidéo
+        └──────────────── Supabase (base + fichiers) ◀──────┘
 ```
 
-| Dossier / fichier | Rôle |
+1. L'utilisateur importe une vidéo sur le site.
+2. Supabase prévient le moteur, qui se lance sur GitHub Actions.
+3. Le moteur transcrit la vidéo, écrit les sous-titres avec l'IA, les incruste dans la vidéo, puis vérifie le résultat.
+4. La nouvelle version apparaît sur le site. Les commentaires des relecteurs déclenchent une nouvelle version corrigée.
+
+## Stack technique
+
+| Partie | Technologie |
 |---|---|
-| `web/` | Site Next.js : connexion, rôles (Oncue, Admin agence, Monteur, Client final), vidéos, révision, style, cloche, Agents IA. |
-| `supabase/migrations/` | Schéma, sécurité par rôle (RLS), tables du robot (`Clients`, `Jobs`, `Animations`, `agent_lecons`), alertes. |
-| `oncue/` | Le moteur Python qui remplace n8n (voir le tableau ci-dessous). |
-| `.github/workflows/oncue.yml` | Lance le moteur : à la demande du site et toutes les heures (rattrapage). |
-| `.github/workflows/subtitles.yml` | Le robot seul, lancé à la main (test d'une vidéo). |
-| `scripts/process.py`, `scripts/render.py` | Transcription (Groq `whisper-large-v3`), correction (`openai/gpt-oss-120b`), rendu FFmpeg, captures. |
-| `styles/`, `fonts/`, `clients.json` | Styles de départ et polices (Supabase `Clients.style` reste la source de vérité). |
-| `tests/` | Tests du moteur (`pytest`) et des migrations (`tests/sql/rejouer.sh`). |
+| Site | Next.js 15, React 19, Tailwind CSS, hébergé sur **Vercel** |
+| Base de données, connexion, fichiers | **Supabase** (PostgreSQL, sécurité par rôle, stockage des vidéos, pg_cron) |
+| Moteur / robot | **Python**, lancé par **GitHub Actions** (à la demande du site et toutes les heures) |
+| Vidéo | **FFmpeg** (incrustation des sous-titres, captures d'écran) |
+| IA | **Groq** (transcription et agents), Mistral possible en option |
+| Tests | `pytest` (moteur) et PostgreSQL local (migrations) |
 
-## Correspondance n8n → Python
+## Modèles IA
 
-| Workflow n8n d'origine | Python |
+| Modèle | Usage | Résultat |
+|---|---|---|
+| Groq `whisper-large-v3` | Transcription de l'audio, mot par mot | ✅ Utilisé |
+| Groq `openai/gpt-oss-120b` | Agents : sous-titrage, contrôle qualité, prise en compte des commentaires | ✅ Utilisé (gratuit, rapide) |
+| Mistral `mistral-medium-latest` | Mêmes agents | ⚙️ Compatible, mais nécessite un compte Mistral payant |
+| Google Gemini | Mêmes agents | ❌ Écarté : interdit en B2B, car les données peuvent servir à entraîner les modèles |
+
+Le choix se fait avec la variable `IA_FOURNISSEUR` (`groq` ou `mistral`). Sans clé Mistral, Groq est utilisé.
+
+## Organisation du dépôt
+
+| Dossier | Rôle |
 |---|---|
-| Devpost-Workflow : « Vérifier la plateforme » / « Événement plateforme » | `python -m oncue plateforme` → `Moteur.plateforme()` |
-| … import → transcription → agent sous-titrage → rendu → contrôle qualité → nouvelle version | `Moteur.traiter_version()`, `rendre_et_controler()`, `publier()` |
-| … commentaires → agent retours → réponses + re-rendu | `Moteur.traiter_retours()` |
-| … attente 5 min / « Bloqué ? » | délai par phase (`ONCUE_DELAI_PHASE_MINUTES`, 5 par défaut) → `Moteur.delai()` |
-| … e-mail « marque inconnue » avec formulaire | choix dans la cloche du site (`decider_marque`) + e-mail avec lien |
-| … table de données n8n « leçons » | table Supabase `agent_lecons` |
-| Oncue – Appliquer le style tout de suite | `python -m oncue style --brand ID [--video ID]` |
-| Oncue – Synchro des styles (toutes les 2 min) | `python -m oncue synchro` (dans chaque passage `tour`) |
-| Oncue – Alertes d'échec | trigger SQL `signaler_echec` + `destinataires_alerte` + `courriels.alertes_echec` |
-
-Modèles, prompts système, schémas de sortie et réglages repris à l'identique (`oncue/prompts/`) ;
-`tests/test_parite_n8n.py` exécute le code JavaScript d'origine avec Node et vérifie que le Python donne le même
-résultat (quand les exports d'origine sont présents en local dans `n8n/origine/`, ignoré par git).
+| `web/` | Le site : connexion, rôles (Oncue, Admin agence, Monteur, Client), vidéos, révision, style, publication sur les réseaux. |
+| `supabase/migrations/` | Le schéma de la base et les règles de sécurité. |
+| `oncue/` | Le moteur Python (agents IA, suivi des vidéos, e-mails). |
+| `scripts/` | Transcription, rendu FFmpeg, vérification des clés. |
+| `.github/workflows/` | Le lancement automatique du moteur. |
+| `styles/`, `fonts/` | Les styles de sous-titres et les polices. |
+| `tests/` | Les tests. |
 
 ## Lancer en local
 
+Créer un fichier `.env` à la racine avec ses clés (il n'est jamais envoyé sur GitHub), puis :
+
 ```bash
-cp .env.example .env      # puis remplir les clés (le fichier .env n'est jamais commité)
 python3 -m pip install -r requirements.txt
 python3 -m pytest -q tests
-python3 scripts/verifier_cles.py      # chaque clé : OK / ÉCHEC (aucune clé affichée)
+python3 scripts/verifier_cles.py      # vérifie chaque clé (OK / ÉCHEC), sans les afficher
 python3 -m oncue tour                 # nécessite ffmpeg
 ```
 
-### Où ça bloque ?
+Pour voir où une vidéo bloque : `python3 -m oncue suivi --video ID`.
 
-- Chaque passage du moteur écrit une ligne horodatée par étape (terminal local et journal GitHub Actions) :
-  `[10:33:46] vidéo ab92377b · agent sous-titrage (Mistral …) · ÉCHEC en 1 s · …`
-- `python3 -m oncue suivi` (ou `--video ab92377b`) : historique d'une vidéo lu dans la base — versions, jobs du
-  robot, commentaires, erreurs — et un diagnostic. Lecture seule.
-- Pour que ce soit votre ordinateur (et non GitHub Actions) qui traite une vidéo : désactivez le workflow
-  « Oncue » (Actions → Oncue → … → Disable workflow), puis lancez `python3 -m oncue plateforme`.
-  Réactivez-le ensuite (Enable workflow).
+## Clés à configurer (jamais dans le code)
 
-## Secrets et variables GitHub Actions (Settings → Secrets and variables → Actions)
-
-- Secrets : `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `GROQ_API_KEY`, `MISTRAL_API_KEY` (si IA_FOURNISSEUR=mistral), `SMTP_USER`, `SMTP_PASSWORD`.
-- Variables : `IA_FOURNISSEUR` (`groq` ou `mistral`), `IA_MODELE_SOUS_TITRAGE`, `IA_MODELE_CONTROLE`, `IA_MODELE_RETOURS`, `ONCUE_SITE_URL`, `ONCUE_EMAIL_EQUIPE`, `ONCUE_EMAIL_SECOURS`, `EMAIL_FROM`, `SMTP_HOST`, `SMTP_PORT`,
-  `ONCUE_DELAI_PHASE_MINUTES` (facultatives sauf les deux premières).
-
-Le robot vient du dépôt public LalieWd/Capt-Production (branche `main`, récupéré en lecture seule,
-remote `source-lalie`, envoi désactivé). Rien n'est jamais renvoyé vers ce dépôt ni vers leurs services.
+- **GitHub** (Settings → Secrets and variables → Actions)
+  - Secrets : `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `GROQ_API_KEY`, et `SMTP_USER` / `SMTP_PASSWORD` pour les e-mails.
+  - Variables (facultatives) : `IA_FOURNISSEUR`, `ONCUE_SITE_URL`, `ONCUE_EMAIL_EQUIPE`.
+- **Vercel** (Settings → Environment Variables) : `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`,
+  `SUPABASE_SERVICE_KEY`, `GITHUB_TOKEN`.
