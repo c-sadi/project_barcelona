@@ -792,11 +792,24 @@ def captures(video, blocs, sortie, n=6):
     if not blocs:
         return 0
     idx = sorted({round(i * (len(blocs) - 1) / max(n - 1, 1)) for i in range(n)}) if len(blocs) > 1 else [0]
-    for k, i in enumerate(idx, 1):
+    try:
+        duree = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                                      video], capture_output=True, text=True, timeout=60).stdout.strip())
+    except (ValueError, subprocess.SubprocessError, OSError):
+        duree = None
+    faites = 0
+    for i in idx:
         t = (blocs[i]["debut"] + blocs[i]["fin"]) / 2
-        subprocess.run(["ffmpeg", "-y", "-ss", f"{t:.2f}", "-i", video, "-frames:v", "1", "-vf", "scale=540:-2",
-                        "-q:v", "4", os.path.join(sortie, f"capture_{k}.jpg")], check=True, capture_output=True)
-    return len(idx)
+        if duree:                          # un sous-titre peut finir après la vidéo : capture juste avant la fin
+            t = max(0.0, min(t, duree - 0.3))
+        try:                               # les captures servent au contrôle qualité : jamais bloquantes pour le rendu
+            subprocess.run(["ffmpeg", "-y", "-ss", f"{t:.2f}", "-i", video, "-frames:v", "1", "-vf", "scale=540:-2",
+                            "-q:v", "4", os.path.join(sortie, f"capture_{faites + 1}.jpg")], check=True,
+                           capture_output=True, timeout=60)
+            faites += 1
+        except (subprocess.SubprocessError, OSError) as e:
+            print(f"Capture a {t:.2f} s impossible, ignoree : {e}"[:300])
+    return faites
 
 
 def emojis_ffmpeg(liste, sortie, alertes):
